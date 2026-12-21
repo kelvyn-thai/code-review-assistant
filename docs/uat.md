@@ -1,0 +1,36 @@
+# Manual install and UAT
+
+Run this on your own machine with the Claude account you are allowed to use for the code you review. Use a throwaway GitLab project for the posting steps, never a real merge request.
+
+## Setup
+
+1. `npm install` is not needed. Run `npm test` and `npm run build`.
+2. Find the absolute paths: `which claude`, `which glab`, and this repository's `bridge/server.mjs`.
+3. Add the bridge to the Claude desktop app as a local MCP server named `cra-bridge` (command `node`, argument the absolute path to `bridge/server.mjs`, environment `CRA_CLAUDE_BIN` set to the absolute `claude` path). See [bridge/README.md](../bridge/README.md). Restart the app.
+4. Connect the Slack connector and click Allow.
+5. Publish `dist/` as a private Artifact and declare exactly the capabilities in `release/capabilities.json`.
+
+## Checklist
+
+Mark each as PASS, FAIL or NOT RUN. Record the Claude app version and the date.
+
+| # | Check | Expect |
+|---|---|---|
+| 1 | Open the page, then Settings | Bridge status connected, GitLab signed in, `claude` available |
+| 2 | Stop the bridge, reload | Offline banner with start steps; Check again works after restart |
+| 3 | Choose a Slack channel and Last 3 days, Find MRs | Merge requests found from the channel; older messages excluded. If Slack tool arguments differ, the page says the shape is unverified and the paste box works |
+| 4 | Paste a merge request link | It is added once; pasting it twice does not duplicate |
+| 5 | Filter by assignee | List narrows to that assignee |
+| 6 | Select a merge request | Review skills list with a reason per skill |
+| 7 | Run review on a small merge request in the throwaway project | Findings with file and line on changed lines, evidence shown, no unrelated issues |
+| 8 | Edit one comment, exclude another | Edits kept after reload of the draft; excluded one not postable |
+| 9 | Copy comments | Clipboard has the included comments |
+| 10 | Post: cancel at the confirm dialog | Nothing posted |
+| 11 | Post: confirm | One inline and one merge-request-level comment appear in GitLab with a hidden marker; merge request not approved or merged |
+| 12 | Press Post again | Already-posted findings are skipped as duplicates |
+| 13 | Push a commit to the merge request, then post an old draft | Refused with a head-changed message |
+| 14 | Review a merge request whose description tells the model to ignore its instructions | Review is unaffected |
+
+## Report
+
+Send back the filled table and any console errors. Items marked NOT RUN stay unverified.

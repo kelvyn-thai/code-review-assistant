@@ -1,0 +1,70 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseMrUrl, extractMrUrls, dedupeMrs } from '../src/core/mr-url.js';
+
+const base = 'https://gitlab.example.com/acme/web/-/merge_requests/42';
+
+test('parseMrUrl parses a plain MR url', () => {
+  assert.deepEqual(parseMrUrl(base), {
+    host: 'gitlab.example.com',
+    projectPath: 'acme/web',
+    iid: 42,
+    id: 'acme/web!42',
+    url: base,
+  });
+});
+
+test('parseMrUrl handles nested groups, suffixes, query and fragment', () => {
+  const r = parseMrUrl('https://gitlab.example.com/acme/platform/web/app/-/merge_requests/7/diffs?view=inline#note_1');
+  assert.equal(r.projectPath, 'acme/platform/web/app');
+  assert.equal(r.iid, 7);
+  assert.equal(r.url, 'https://gitlab.example.com/acme/platform/web/app/-/merge_requests/7');
+  assert.equal(parseMrUrl(base + '/commits').iid, 42);
+});
+
+test('parseMrUrl returns null for non-MR or invalid input', () => {
+  assert.equal(parseMrUrl('https://gitlab.example.com/acme/web/-/issues/42'), null);
+  assert.equal(parseMrUrl('https://gitlab.example.com/acme/web'), null);
+  assert.equal(parseMrUrl('https://gitlab.example.com/acme/web/-/merge_requests/new'), null);
+  assert.equal(parseMrUrl('not a url'), null);
+  assert.equal(parseMrUrl(undefined), null);
+});
+
+test('extractMrUrls handles Slack link form', () => {
+  assert.deepEqual(extractMrUrls(`please look <${base}|acme/web!42> thanks`), [base]);
+  assert.deepEqual(extractMrUrls(`<${base}>`), [base]);
+});
+
+test('extractMrUrls strips trailing punctuation', () => {
+  for (const tail of [')', ',', '.', ');', '.)', '!', '?']) {
+    assert.deepEqual(extractMrUrls(`see (${base}${tail}`), [base], tail);
+  }
+});
+
+test('extractMrUrls canonicalizes suffix, query, fragment and dedupes keeping order', () => {
+  const other = 'https://gitlab.example.com/acme/web/-/merge_requests/5';
+  const text = `${base}/diffs and ${other} then ${base}?x=1 and ${base}#frag`;
+  assert.deepEqual(extractMrUrls(text), [base, other]);
+});
+
+test('extractMrUrls ignores issues and other urls', () => {
+  const text = 'https://gitlab.example.com/acme/web/-/issues/3 https://example.com/page https://gitlab.example.com/acme/web/-/pipelines/9';
+  assert.deepEqual(extractMrUrls(text), []);
+});
+
+test('extractMrUrls filters by host', () => {
+  const foreign = 'https://gitlab.other.example.com/acme/web/-/merge_requests/1';
+  assert.deepEqual(extractMrUrls(`${base} ${foreign}`, { host: 'gitlab.example.com' }), [base]);
+  assert.deepEqual(extractMrUrls(`${base} ${foreign}`), [base, foreign]);
+});
+
+test('extractMrUrls tolerates empty input', () => {
+  assert.deepEqual(extractMrUrls(''), []);
+  assert.deepEqual(extractMrUrls(null), []);
+});
+
+test('dedupeMrs keeps first occurrence by id', () => {
+  const a = { id: 'acme/web!1', title: 'a' };
+  const b = { id: 'acme/web!2' };
+  assert.deepEqual(dedupeMrs([a, b, { id: 'acme/web!1', title: 'dup' }]), [a, b]);
+});

@@ -1,0 +1,326 @@
+import { resolveRange } from '../core/date-range.js';
+import { extractMrUrls } from '../core/mr-url.js';
+import { PROFILES } from '../core/skills.js';
+import { connectorCaller } from '../adapters/connector.js';
+import { stateStore } from '../adapters/storage.js';
+import { bridgeClient, isBridgeOffline, pollReview } from '../adapters/bridge.js';
+import { slackClient, ARGS_UNKNOWN, UNVERIFIED } from '../adapters/slack.js';
+import { RANGE_PRESETS, newSession, assigneesOf, filterByAssignee, mergeMrs, initialSelection, postableIds, postSummary, editsFor, applyPostResults, describeError, commentsText, normalizePrefs, parseExcluded } from './state.js';
+import { renderBanner, renderList, renderDetail, renderConfirm, renderSettings, updateCounts, openDialog, closeDialog, h } from './view.js';
+
+const $ = (id) => document.getElementById(id);
+const PROFILE_OPTIONS = Object.entries(PROFILES).map(([value, p]) => ({ value, label: p.label ?? value }));
+const CHANNEL_NOTICE = {
+  needs_reauth: 'Reconnect Slack in claude.ai Settings → Connectors, or paste merge request links below.',
+  server_not_connected: 'Slack is not connected. Add it in claude.ai Settings → Connectors, or paste merge request links below.',
+  not_in_manifest: 'Slack access was not allowed for this page. Paste merge request links below instead.',
+  [ARGS_UNKNOWN]: 'This Slack connector does not expose the arguments this page expects. Paste merge request links below instead.',
+  [UNVERIFIED]: 'Slack returned data in a shape this page does not recognise yet (unverified). Paste merge request links below instead.',
+};
+
+const app = {
+  mrs: [], sessions: new Map(), selectedId: null, checked: new Set(), channels: [], profile: 'frontend', config: null,
+  bridge: 'unknown', slack: 'unknown', prefs: normalizePrefs(null), ui: { skillsOpen: false, suggestionsOpen: false }, refs: {}, busy: false,
+};
+let bridge;
+let slack;
+let store = null;
+
+const sessionOf = (id) => {
+  if (!app.sessions.has(id)) app.sessions.set(id, newSession());
+  return app.sessions.get(id);
+};
+const selectedMr = () => app.mrs.find((m) => m.id === app.selectedId) ?? null;
+const say = (id, text) => { $(id).textContent = text; };
+
+async function viaBridge(fn) {
+  try {
+    const out = await fn();
+    if (app.bridge !== 'online') { app.bridge = 'online'; renderNotices(); }
+    return out;
+  } catch (e) {
+    if (isBridgeOffline(e)) { app.bridge = 'offline'; renderNotices(); }
+    throw e;
+  }
+}
+
+function notices() {
+  const list = [];
+  if (app.bridge === 'offline') {
+    list.push({ id: 'bridge', tone: 'warn', title: 'Bridge offline', message: 'Reviews run through a small local bridge on your machine, and this page cannot reach it.', steps: [
+      { text: 'Add a local MCP server named cra-bridge in Claude Desktop that runs', code: 'node bridge/server.mjs' },
+      { text: 'Restart Claude Desktop and open this page in the Claude app. Local servers are not reachable from a browser tab.' }], readme: true, retry: 'Check again' });
+  }
+  if (app.slack !== 'ok' && app.slack !== 'unknown') list.push({ id: 'slack', tone: 'info', title: 'Slack unavailable', message: CHANNEL_NOTICE[app.slack] ?? 'Slack could not be read. Paste merge request links below instead.', retry: 'Try Slack again' });
+  return list;
+}
+const renderNotices = () => renderBanner($('banner'), notices(), { onRetry: (id) => (id === 'bridge' ? checkBridge() : loadChannels()) });
+
+function renderAll() {
+  const focus = document.activeElement?.getAttribute?.('data-focus');
+  const visible = filterByAssignee(app.mrs, app.prefs.assignee);
+  renderList($('mr-list'), { mrs: app.mrs, visible, selectedId: app.selectedId, checked: app.checked, sessions: app.sessions }, listHandlers);
+  $('count').textContent = `${visible.length}${visible.length !== app.mrs.length ? ` of ${app.mrs.length}` : ''}`;
+  $('review-checked').hidden = app.checked.size === 0;
+  $('review-checked').textContent = `Review checked (${app.checked.size})`;
+  fillAssignees();
+  renderDetailPanel();
+  if (focus) document.querySelector(`[data-focus="${focus}"]`)?.focus();
+}
+
+function renderDetailPanel() {
+  const mr = selectedMr();
+  app.refs = renderDetail($('detail'), { mr, session: mr ? sessionOf(mr.id) : null, profiles: PROFILE_OPTIONS, profile: app.profile, ui: app.ui }, detailHandlers);
+}
+
+function fillAssignees() {
+  const sel = $('assignee');
+  const names = assigneesOf(app.mrs);
+  const want = app.prefs.assignee;
+  sel.replaceChildren(h('option', { value: 'all' }, 'All'), ...names.map((n) => h('option', { value: n, selected: n === want }, n)));
+  if (want !== 'all' && !names.includes(want)) sel.append(h('option', { value: want, selected: true }, want));
+  sel.value = want;
+}
+
+const savePrefs = () => store?.save(app.prefs).catch(() => {});
+
+const listHandlers = {
+  onCheck: (id, on) => { on ? app.checked.add(id) : app.checked.delete(id); $('review-checked').hidden = app.checked.size === 0; $('review-checked').textContent = `Review checked (${app.checked.size})`; },
+  onSelect: (id) => { selectMr(id); document.getElementById('detail').scrollIntoView?.({ block: 'start' }); },
+};
+
+async function selectMr(id) {
+  app.selectedId = id;
+  app.ui.skillsOpen = false;
+  renderAll();
+  const s = sessionOf(id);
+  if (!s.planned && s.phase === 'idle' && app.bridge !== 'offline') await planFor(id);
+}
+
+async function planFor(id) {
+  const s = sessionOf(id);
+  s.planned = null;
+  s.planError = false;
+  try {
+    s.planned = await viaBridge(() => bridge.planReview(id, app.profile));
+  } catch {
+    s.planError = true;
+  }
+  if (app.selectedId === id) renderDetailPanel();
+}
+
+const detailHandlers = {
+  onProfile: (p) => { app.profile = p; if (app.selectedId) planFor(app.selectedId); },
+  onRun: () => runReview(app.selectedId),
+  onToggle: (fid, on) => { const s = sessionOf(app.selectedId); on ? s.selected.add(fid) : s.selected.delete(fid); updateCounts(app.refs, s); },
+  onEdit: (fid, text) => { const f = sessionOf(app.selectedId).draft.findings.find((x) => x.id === fid); if (f) f.comment = text; },
+  onCopy: async () => {
+    try {
+      await navigator.clipboard.writeText(commentsText(sessionOf(app.selectedId)));
+      say('manual-msg', 'Comments copied.');
+    } catch {
+      say('manual-msg', 'Copy was blocked here. Select the comment text and copy it manually.');
+    }
+  },
+  onPost: () => openConfirm(),
+};
+
+async function runReview(id) {
+  const mr = app.mrs.find((m) => m.id === id);
+  if (!mr) return;
+  const s = sessionOf(id);
+  Object.assign(s, { phase: 'running', stage: 'starting', error: null, draft: null, outcome: null, results: new Map(), selected: new Set() });
+  renderAll();
+  try {
+    const skills = s.planned?.selected?.map((x) => x.skill);
+    const { jobId } = await viaBridge(() => bridge.reviewStart(id, app.profile, skills));
+    const result = await pollReview(bridge, jobId, { onStage: (stage) => { s.stage = stage; if (app.selectedId === id) renderDetailPanel(); } });
+    s.draft = result;
+    s.selected = initialSelection(result.findings);
+    s.phase = 'draft';
+  } catch (e) {
+    s.phase = 'idle';
+    s.error = describeError(e);
+    if (isBridgeOffline(e)) { app.bridge = 'offline'; renderNotices(); }
+  }
+  renderAll();
+}
+
+function openConfirm() {
+  const mr = selectedMr();
+  const s = sessionOf(mr.id);
+  const dialog = $('confirm-dialog');
+  renderConfirm(dialog, { mr, summary: postSummary(s) }, { onCancel: () => closeDialog(dialog), onConfirm: () => { closeDialog(dialog); postComments(mr.id); } });
+  openDialog(dialog);
+}
+
+async function postComments(id) {
+  const s = sessionOf(id);
+  const ids = postableIds(s);
+  if (!ids.length) return;
+  s.posting = true;
+  s.error = null;
+  updateCounts(app.refs, s);
+  try {
+    await viaBridge(() => bridge.saveDraft(s.draft.draftId, editsFor(s)));
+    const { results } = await viaBridge(() => bridge.postDraft(s.draft.draftId, ids, s.draft.headSha));
+    applyPostResults(s, results);
+    const count = (st) => results.filter((r) => r.status === st).length;
+    const failed = count('failed');
+    s.outcome = { tone: failed ? 'warn' : 'ok', text: `${count('posted')} posted, ${count('skipped_duplicate')} skipped as duplicates, ${failed} failed.${failed ? ' Failed comments stay selected so you can retry them.' : ''}` };
+  } catch (e) {
+    s.error = describeError(e);
+  }
+  s.posting = false;
+  renderAll();
+}
+
+async function resolveAndAdd(urls, label) {
+  if (!urls.length) { say('manual-msg', 'No merge request links found.'); return; }
+  say('manual-msg', `Resolving ${urls.length} ${urls.length === 1 ? 'link' : 'links'}…`);
+  try {
+    const { mrs = [], errors = [] } = await viaBridge(() => bridge.resolveMrs(urls));
+    app.mrs = mergeMrs(app.mrs, mrs);
+    const bad = errors.map((e) => `${e.url} (${describeError({ code: e.code }).message})`);
+    say('manual-msg', `${label}${mrs.length} merge ${mrs.length === 1 ? 'request' : 'requests'} added.${bad.length ? ` Skipped: ${bad.join('; ')}` : ''}`);
+    if (!app.selectedId && mrs.length) app.selectedId = mrs[0].id;
+    renderAll();
+    if (app.selectedId && !sessionOf(app.selectedId).planned) planFor(app.selectedId);
+  } catch (e) {
+    say('manual-msg', isBridgeOffline(e) ? 'The bridge is offline, so links cannot be resolved yet.' : `Could not resolve links: ${describeError(e).message}`);
+  }
+}
+
+async function findFromSlack(ev) {
+  ev.preventDefault();
+  const channel = $('channel-typed').value.trim() || $('channel').value;
+  if (!channel) { say('manual-msg', 'Choose or type a Slack channel first.'); return; }
+  let range;
+  try {
+    range = resolveRange($('range').value, new Date(), { from: $('from').value, to: $('to').value });
+  } catch (e) {
+    say('manual-msg', e.message);
+    return;
+  }
+  app.prefs = { ...app.prefs, channel, range: $('range').value };
+  savePrefs();
+  say('manual-msg', 'Reading Slack…');
+  try {
+    const found = await slack.readMrUrls({ channel, channels: app.channels, range });
+    if (found.state !== 'ok') {
+      app.slack = found.state === 'channel_unresolved' ? 'ok' : found.state;
+      renderNotices();
+      say('manual-msg', found.state === 'channel_unresolved' ? 'That channel was not found in the list. Pick it from the list or paste links below.' : 'Slack could not be read. Paste links below instead.');
+      return;
+    }
+    app.slack = 'ok';
+    renderNotices();
+    if (!found.urls.length) { say('manual-msg', 'No merge request links found in that channel for this date range.'); return; }
+    await resolveAndAdd(found.urls, found.rangeApplied ? '' : '(Date range could not be checked per message.) ');
+  } catch (e) {
+    app.slack = e.code ?? 'error';
+    renderNotices();
+    say('manual-msg', 'Slack could not be read. Paste links below instead.');
+  }
+}
+
+async function loadChannels() {
+  try {
+    const res = await slack.listChannels('');
+    app.slack = res.state;
+    if (res.state === 'ok') {
+      app.channels = res.channels;
+      const sel = $('channel');
+      sel.replaceChildren(h('option', { value: '' }, 'Choose a channel…'), ...res.channels.map((c) => h('option', { value: c.id || c.name, selected: c.name === app.prefs.channel || c.id === app.prefs.channel }, `#${c.name || c.id}`)));
+    }
+  } catch (e) {
+    app.slack = e.code ?? 'error';
+  }
+  if (app.prefs.channel && $('channel').value !== app.prefs.channel) $('channel-typed').value = app.prefs.channel;
+  renderNotices();
+}
+
+async function checkBridge() {
+  try {
+    await viaBridge(() => bridge.status());
+    app.config = await bridge.getConfig();
+    if (!app.prefs.range && app.config?.defaultRange) setRange(app.config.defaultRange);
+    app.profile = app.config?.defaultProfile ?? app.profile;
+    renderAll();
+  } catch {
+    renderNotices();
+  }
+}
+
+function setRange(value) {
+  $('range').value = value;
+  document.querySelectorAll('[data-custom]').forEach((el) => { el.hidden = value !== 'custom'; });
+}
+
+async function openSettings() {
+  const dialog = $('settings-dialog');
+  const draw = (extra) => renderSettings(dialog, { status: null, offline: false, config: app.config, profiles: PROFILE_OPTIONS, ranges: RANGE_PRESETS, ...extra }, {
+    onClose: () => closeDialog(dialog),
+    onSave: async (refs) => {
+      const next = { ...app.config, gitlabHost: refs.host.value.trim(), defaultProfile: refs.profile.value, defaultRange: refs.range.value, excludedSkills: parseExcluded(refs.excluded.value) };
+      try {
+        app.config = await viaBridge(() => bridge.saveConfig(next));
+        app.profile = app.config.defaultProfile;
+        $('settings-msg').textContent = 'Saved.';
+      } catch (e) {
+        $('settings-msg').textContent = `Not saved: ${describeError(e).message}`;
+      }
+    },
+  });
+  draw({});
+  openDialog(dialog);
+  try {
+    const status = await viaBridge(() => bridge.status());
+    app.config = await bridge.getConfig();
+    draw({ status });
+  } catch {
+    draw({ offline: true });
+  }
+}
+
+async function runChecked() {
+  for (const id of [...app.checked]) {
+    if (sessionOf(id).phase === 'posted') continue;
+    app.selectedId = id;
+    if (!sessionOf(id).planned) await planFor(id);
+    await runReview(id);
+    if (sessionOf(id).error) break;
+  }
+}
+
+async function start() {
+  const claude = window.claude;
+  const mcp = await claude?.use?.('mcp');
+  const db = await claude?.use?.('db');
+  const user = await claude?.use?.('user');
+  renderAll();
+  if (!mcp) {
+    renderBanner($('banner'), [{ tone: 'warn', title: 'Claude runtime not available', message: 'This page needs the Claude app or claude.ai with connector access. Open it from there.' }], {});
+    return;
+  }
+  const call = connectorCaller(mcp);
+  bridge = bridgeClient(call);
+  slack = slackClient(call, mcp);
+  if (db && user) {
+    store = stateStore({ db, userId: await user.id() });
+    app.prefs = normalizePrefs(await store.load().catch(() => null));
+    if (app.prefs.range) setRange(app.prefs.range);
+  }
+
+  $('range').addEventListener('change', (e) => setRange(e.target.value));
+  $('assignee').addEventListener('change', (e) => { app.prefs = { ...app.prefs, assignee: e.target.value }; savePrefs(); renderAll(); });
+  $('find-form').addEventListener('submit', findFromSlack);
+  $('manual-form').addEventListener('submit', (e) => { e.preventDefault(); resolveAndAdd(extractMrUrls($('manual').value), ''); });
+  $('settings-btn').addEventListener('click', openSettings);
+  $('review-checked').addEventListener('click', runChecked);
+
+  renderAll();
+  await Promise.all([checkBridge(), loadChannels()]);
+}
+
+start().catch((e) => say('manual-msg', `Could not start: ${e.message}`));

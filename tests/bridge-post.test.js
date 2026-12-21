@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { fingerprint, fingerprintMarker } from '../src/core/findings.js';
+import { defaultRoutes, gitlabMr, HEAD, HOOK_PATH, makeEnv, MR_API, MR_URL, startServer } from './fixtures/bridge/harness.mjs';
+
+const DISCUSSIONS = `${MR_API}/discussions`;
+const mk = (issue, line) => {
+  const f = { severity: 'Major', file: HOOK_PATH, line, issue, recommendation: 'Fix it.', evidence: 'x', skill: 'review-codes-code-quality', comment: `${issue} Please fix \`total\`.`, inline: true, duplicate: false, included: true };
+  return { id: fingerprint(f), ...f };
+};
+const A = mk('Alpha problem', 4);
+const B = mk('Bravo problem', 5);
+const MR = { id: 'acme/web!7', url: MR_URL, host: 'gitlab.example.com', projectPath: 'acme/web', iid: 7, headSha: HEAD };
+
+function seed(env, findings = [A, B]) {
+  fs.mkdirSync(env.configDir, { recursive: true, mode: 0o700 });
+  const draft = { draftId: 'draft-1', mr: MR, diffRefs: { base_sha: 'b'.repeat(40), start_sha: 'c'.repeat(40), head_sha: HEAD }, headSha: HEAD, findings, createdAt: Date.now() };
+  fs.writeFileSync(path.join(env.configDir, 'state.json'), JSON.stringify({ posted: {}, drafts: { 'draft-1': draft } }));
+}
+const post = (over = {}) => ({ draftId: 'draft-1', findingIds: [A.id], confirm: true, expectedHeadSha: HEAD, ...over });
+const posts = (env) => env.glabLog().filter((l) => l.method === 'POST');
+const postRoute = (extra = {}) => ({ method: 'POST', path: `${DISCUSSIONS}$`, out: { id: 'disc-1' }, ...extra });
+
+describe('post_draft', () => {
+  let env;
+  let server;
+  beforeEach(async () => {
+    env = makeEnv();
+    seed(env);
+    env.setRoutes([...defaultRoutes(), postRoute()]);
+    server = await startServer(env);
+  });
+  afterEach(async () => {
+    await server.stop();
+    env.cleanup();
+  });
+
+  it('posts an inline discussion with a position built from diff refs and records it', async () => {
+    const r = await server.ok('post_draft', post());
+    assert.deepEqual(r.results, [{ findingId: A.id, status: 'posted', mode: 'inline' }]);
+    assert.equal(r.summary, '1 posted, 0 skipped as duplicates, 0 failed');
+    const [p] = posts(env);
+    assert.deepEqual(p.argv.slice(0, 4), ['api', '--method', 'POST', '--hostname']);
+    assert.ok(p.argv.includes('--input'));
+    const body = JSON.parse(p.body);
+    assert.deepEqual(body.position, { position_type: 'text', base_sha: 'b'.repeat(40), start_sha: 'c'.repeat(40), head_sha: HEAD, old_path: HOOK_PATH, new_path: HOOK_PATH, new_line: 4 });
+    assert.ok(body.body.includes(fingerprintMarker(A.id)));
+    assert.ok(body.body.includes('Alpha problem'));
+    assert.equal(env.state().posted[A.id].mode, 'inline');
+    assert.ok(!JSON.stringify(p.argv).includes('Alpha'));
+  });
+
+  it('falls back to an MR note when GitLab rejects the position', async () => {
+    env.setRoutes([...defaultRoutes(), postRoute({ body: '"position"', fail: true, err: 'glab: 400 Bad Request' }), postRoute({ body: '^(?!.*"position")' })]);
+    const r = await server.ok('post_draft', post());
+    assert.deepEqual(r.results, [{ findingId: A.id, status: 'posted', mode: 'mr_note' }]);
+    assert.equal(posts(env).length, 2);
+    const note = JSON.parse(posts(env)[1].body);
+    assert.equal(note.position, undefined);
+    assert.ok(note.body.includes(`\`${HOOK_PATH}:4\``));
+    assert.equal(env.state().posted[A.id].mode, 'mr_note');
+  });
+
+  it('does not retry a post that failed for another reason', async () => {
+    env.setRoutes([...defaultRoutes(), postRoute({ fail: true, err: 'glab: 500 Internal Server Error private-detail' })]);
+    const r = await server.ok('post_draft', post());
+    assert.deepEqual(r.results, [{ findingId: A.id, status: 'failed', mode: 'inline', error: 'post_failed' }]);
+    assert.equal(posts(env).length, 1);
+    assert.ok(!JSON.stringify(r).includes('private-detail'));
+    assert.equal(env.state().posted[A.id], undefined);
+  });
+
+  it('reports partial failure per comment and records the successes', async () => {
+    env.setRoutes([...defaultRoutes(), postRoute({ body: 'Alpha', fail: true, err: '500' }), postRoute()]);
+    const r = await server.ok('post_draft', post({ findingIds: [A.id, B.id] }));
+    assert.deepEqual(r.results.map((x) => [x.findingId, x.status]), [[A.id, 'failed'], [B.id, 'posted']]);
+    assert.equal(r.summary, '1 posted, 0 skipped as duplicates, 1 failed');
+    assert.deepEqual(Object.keys(env.state().posted), [B.id]);
+  });
+
+  it('skips findings whose marker is already in a live discussion', async () => {
+    env.setRoutes([...defaultRoutes().map((x) => (x.path.includes('discussions') ? { ...x, out: [{ notes: [{ body: `earlier ${fingerprintMarker(A.id)}` }] }] } : x)), postRoute()]);
+    const r = await server.ok('post_draft', post({ findingIds: [A.id, B.id] }));
+    assert.deepEqual(r.results.map((x) => x.status), ['skipped_duplicate', 'posted']);
+    assert.equal(posts(env).length, 1);
+  });
+
+  it('refuses when the head moved', async () => {
+    env.setRoutes([...defaultRoutes().map((x, i) => (i === 0 ? { ...x, out: gitlabMr({ diff_refs: { base_sha: 'b', start_sha: 'c', head_sha: 'd'.repeat(40) } }) } : x)), postRoute()]);
+    const r = await server.call('post_draft', post());
+    assert.equal(r.data.code, 'head_changed');
+    assert.equal(posts(env).length, 0);
+  });
+
+  it('refuses when expectedHeadSha differs from the live head', async () => {
+    const r = await server.call('post_draft', post({ expectedHeadSha: 'e'.repeat(40) }));
+    assert.equal(r.data.code, 'head_changed');
+    assert.equal(posts(env).length, 0);
+  });
+
+  it('refuses unless confirm is literally true', async () => {
+    for (const confirm of [false, 'true', 1, undefined]) {
+      const r = await server.call('post_draft', post({ confirm }));
+      assert.equal(r.data.code, 'confirm_required');
+    }
+    assert.equal(env.glabLog().length, 0);
+  });
+
+  it('never posts findings that are unknown, excluded or from an unknown draft', async () => {
+    await server.ok('save_draft', { draftId: 'draft-1', edits: [{ findingId: B.id, included: false }] });
+    const r = await server.ok('post_draft', post({ findingIds: [B.id, 'invented'] }));
+    assert.deepEqual(r.results.map((x) => [x.status, x.error]), [['failed', 'not_included'], ['failed', 'not_in_draft']]);
+    assert.equal(posts(env).length, 0);
+    assert.equal((await server.call('post_draft', post({ draftId: 'nope' }))).data.code, 'unknown_draft');
+  });
+
+  it('posts the stored edited comment, not text sent at post time', async () => {
+    const saved = await server.ok('save_draft', { draftId: 'draft-1', edits: [{ findingId: A.id, comment: 'Edited wording for `total`.' }] });
+    assert.deepEqual(saved, { draftId: 'draft-1', included: 2 });
+    const r = await server.call('post_draft', { ...post(), comment: 'Injected text' });
+    assert.equal(r.isError, false);
+    const body = JSON.parse(posts(env)[0].body).body;
+    assert.ok(body.includes('Edited wording'));
+    assert.ok(!body.includes('Injected'));
+  });
+
+  it('validates save_draft edits', async () => {
+    assert.equal((await server.call('save_draft', { draftId: 'draft-1', edits: [{ findingId: 'zzz', included: false }] })).data.code, 'unknown_finding');
+    assert.equal((await server.call('save_draft', { draftId: 'draft-1', edits: [{ findingId: A.id, comment: 'x'.repeat(4001) }] })).data.code, 'comment_invalid');
+    assert.equal((await server.call('save_draft', { draftId: 'nope', edits: [] })).data.code, 'unknown_draft');
+    const ok = await server.ok('save_draft', { draftId: 'draft-1', edits: [{ findingId: A.id, comment: 'x'.repeat(4000), included: false }] });
+    assert.equal(ok.included, 1);
+    assert.equal(env.state().drafts['draft-1'].findings[0].included, false);
+  });
+
+  it('prevents a double post across server restarts', async () => {
+    await server.ok('post_draft', post());
+    await server.stop();
+    server = await startServer(env);
+    const again = await server.ok('post_draft', post());
+    assert.deepEqual(again.results.map((x) => x.status), ['skipped_duplicate']);
+    assert.equal(posts(env).length, 1);
+  });
+
+  it('never issues an approve, merge, rebase or close call', async () => {
+    await server.ok('post_draft', post({ findingIds: [A.id, B.id] }));
+    for (const l of env.glabLog()) assert.doesNotMatch(l.argv.join(' '), /approve|\/merge$|rebase|state_event|--method (PUT|DELETE|PATCH)/);
+  });
+});

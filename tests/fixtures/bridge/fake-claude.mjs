@@ -1,0 +1,32 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+const dir = globalThis.FAKE_DIR;
+const argv = process.argv.slice(2);
+if (argv[0] === '--version') {
+  process.stdout.write('fake-claude 1.0\n');
+  process.exit(0);
+}
+
+const walk = (d, base = d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name), base) : [path.relative(base, path.join(d, e.name))]));
+let prompt = '';
+for await (const chunk of process.stdin) prompt += chunk;
+fs.appendFileSync(path.join(dir, 'claude.log'), `${JSON.stringify({ argv, env: process.env, cwd: process.cwd(), prompt, files: walk(process.cwd()) })}\n`);
+
+const script = JSON.parse(fs.readFileSync(path.join(dir, 'claude.json'), 'utf8')).find((r) => prompt.includes(r.when));
+if (!script) {
+  process.stderr.write('no scripted response');
+  process.exit(1);
+}
+if (script.delayMs) await new Promise((r) => setTimeout(r, script.delayMs));
+
+let structured = script.structured;
+if (script.humanize) {
+  const comments = JSON.parse(prompt.match(/<untrusted kind="comments">\n([\s\S]*?)\n<\/untrusted>/)[1]);
+  structured = { comments: comments.map((c) => ({ id: c.id, text: script.humanize === 'prefix' ? `Note: ${c.text}` : c.text.replaceAll('`', '') })) };
+}
+const emit = (e) => process.stdout.write(`${JSON.stringify(e)}\n`);
+emit({ type: 'system', subtype: 'init', model: 'fake' });
+for (const skill of script.skills || []) emit({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Skill', input: { skill } }] } });
+emit({ type: 'result', subtype: script.subtype || 'success', is_error: Boolean(script.isError), total_cost_usd: 0.01, structured_output: structured });
+process.exit(script.exit || 0);

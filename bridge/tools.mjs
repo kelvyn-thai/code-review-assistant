@@ -1,0 +1,90 @@
+import { checkProfile, MAX_COMMENT } from './review.mjs';
+import { selectSkills } from '../src/core/skills.js';
+import { BridgeError } from './proc.mjs';
+
+const obj = (properties = {}, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
+const str = { type: 'string' };
+const strs = { type: 'array', items: str };
+
+export function createTools({ version, store, glab, claude, mrs, review, publisher, discover }) {
+  const tools = {
+    bridge_status: {
+      description: 'Bridge version, glab sign-in, GitLab host, claude availability and config.',
+      inputSchema: obj(),
+      run: async () => ({
+        version, glabAuthenticated: await glab.authenticated(), gitlabHost: await glab.resolveHost(),
+        claudeAvailable: await claude.available(), config: store.getConfig(),
+      }),
+    },
+    get_config: { description: 'Read the saved configuration.', inputSchema: obj(), run: async () => store.getConfig() },
+    save_config: {
+      description: 'Validate and save the configuration.',
+      inputSchema: obj({ config: { type: 'object' } }, ['config']),
+      run: async ({ config }) => {
+        if (!config || typeof config !== 'object') throw new BridgeError('invalid_argument', 'config is required');
+        return store.saveConfig(config);
+      },
+    },
+    resolve_mrs: {
+      description: 'Look up merge requests from GitLab URLs on the configured host.',
+      inputSchema: obj({ urls: strs }, ['urls']),
+      run: ({ urls }) => mrs.resolve(urls),
+    },
+    discover_skills: { description: 'List installed review and humanize skills.', inputSchema: obj(), run: async () => discover() },
+    plan_review: {
+      description: 'Show the changed files and which review skills would run.',
+      inputSchema: obj({ mrId: str, profile: str }, ['mrId']),
+      run: async ({ mrId, profile }) => {
+        const config = store.getConfig();
+        if (profile !== undefined) checkProfile(profile);
+        const parsed = await mrs.lookup(mrId);
+        const { mr } = await mrs.fetchMr(parsed);
+        const diff = await mrs.fetchDiff(parsed);
+        const plan = selectSkills({ files: diff.files, available: discover().review, profile: profile || config.defaultProfile, excluded: config.excludedSkills, extra: config.extraSkills, diffText: diff.text });
+        return {
+          mr,
+          files: diff.files.map(({ path, added, deleted, status }) => ({ path, added, deleted, status })),
+          selected: plan.selected, skipped: plan.skipped,
+          limitations: diff.truncated ? [`Diff was cut at ${diff.maxKb} KB; later files are not listed.`] : [],
+        };
+      },
+    },
+    review_start: {
+      description: 'Start a background review of one merge request.',
+      inputSchema: obj({ mrId: str, profile: str, skills: strs }, ['mrId']),
+      run: (args) => review.start(args),
+    },
+    review_status: {
+      description: 'Poll a review job.',
+      inputSchema: obj({ jobId: str }, ['jobId']),
+      run: async ({ jobId }) => review.status(jobId),
+    },
+    save_draft: {
+      description: 'Edit comment text or inclusion of findings in a stored draft.',
+      inputSchema: obj({ draftId: str, edits: { type: 'array', items: obj({ findingId: str, comment: str, included: { type: 'boolean' } }, ['findingId']) } }, ['draftId', 'edits']),
+      run: async ({ draftId, edits }) => {
+        const draft = store.getDraft(draftId);
+        if (!draft) throw new BridgeError('unknown_draft', 'No such draft');
+        if (!Array.isArray(edits)) throw new BridgeError('invalid_argument', 'edits must be an array');
+        for (const e of edits) {
+          if (!draft.findings.some((f) => f.id === e?.findingId)) throw new BridgeError('unknown_finding', 'An edit names a finding that is not in the draft');
+          if (e.comment !== undefined && (typeof e.comment !== 'string' || !e.comment.trim() || e.comment.length > MAX_COMMENT)) throw new BridgeError('comment_invalid', `Comments must be 1 to ${MAX_COMMENT} characters`);
+          if (e.included !== undefined && typeof e.included !== 'boolean') throw new BridgeError('invalid_argument', 'included must be a boolean');
+        }
+        for (const e of edits) {
+          const f = draft.findings.find((x) => x.id === e.findingId);
+          if (e.comment !== undefined) f.comment = e.comment.trim();
+          if (e.included !== undefined) f.included = e.included;
+        }
+        store.saveDraft(draft);
+        return { draftId, included: draft.findings.filter((f) => f.included).length };
+      },
+    },
+    post_draft: {
+      description: 'Post selected, included findings of a stored draft to GitLab. Requires confirm true.',
+      inputSchema: obj({ draftId: str, findingIds: strs, confirm: { type: 'boolean' }, expectedHeadSha: str }, ['draftId', 'findingIds', 'confirm', 'expectedHeadSha']),
+      run: (args) => publisher.post(args),
+    },
+  };
+  return tools;
+}

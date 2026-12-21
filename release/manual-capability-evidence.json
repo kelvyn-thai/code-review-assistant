@@ -1,0 +1,11 @@
+{
+  "connector-passthrough": {
+    "by": "starter template",
+    "verified": "2026-12-18",
+    "method": "Reviewed src/adapters/connector.js: it forwards the caller's arguments to the runtime and names no server or tool itself. Every literal connector call elsewhere in src/ is checked at its call site.",
+    "evidence": "tests/adapters-connector.test.js",
+    "uses": [
+      "mcp:Slack/slack_read_channel"
+    ]
+  }
+}

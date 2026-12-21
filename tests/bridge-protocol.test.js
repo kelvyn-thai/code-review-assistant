@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { assertSafeGlabArgv, HOST, makeEnv, startServer } from './fixtures/bridge/harness.mjs';
+
+const CONTRACT_TOOLS = ['bridge_status', 'get_config', 'save_config', 'resolve_mrs', 'discover_skills', 'plan_review', 'review_start', 'review_status', 'save_draft', 'post_draft'];
+
+describe('bridge MCP protocol', () => {
+  let env;
+  let server;
+  before(async () => {
+    env = makeEnv();
+    server = await startServer(env);
+  });
+  after(async () => {
+    await server.stop();
+    env.cleanup();
+  });
+
+  it('answers initialize and ping', async () => {
+    const init = await server.rpc('initialize', { protocolVersion: '2025-03-26' });
+    assert.equal(init.result.serverInfo.name, 'cra-bridge');
+    assert.deepEqual(init.result.capabilities, { tools: {} });
+    assert.deepEqual((await server.rpc('ping')).result, {});
+    assert.equal((await server.rpc('nope')).error.code, -32601);
+  });
+
+  it('lists exactly the contract tools and no shell-like tool', async () => {
+    const { tools } = (await server.rpc('tools/list')).result;
+    assert.deepEqual(tools.map((t) => t.name).sort(), [...CONTRACT_TOOLS].sort());
+    for (const t of tools) {
+      assert.doesNotMatch(t.name, /shell|exec|run|bash|command|approve|merge/);
+      assert.equal(t.inputSchema.type, 'object');
+    }
+  });
+
+  it('rejects an unknown tool with a protocol error', async () => {
+    const r = await server.call('run_shell', { command: 'id' });
+    assert.ok(r.rpcError);
+  });
+
+  it('returns tool failures as isError with code and message only', async () => {
+    const r = await server.call('review_status', { jobId: 'missing' });
+    assert.equal(r.isError, true);
+    assert.deepEqual(Object.keys(r.data).sort(), ['code', 'message']);
+    assert.equal(r.data.code, 'unknown_job');
+  });
+
+  it('reports status through glab and claude', async () => {
+    const s = await server.ok('bridge_status');
+    assert.equal(s.glabAuthenticated, true);
+    assert.equal(s.claudeAvailable, true);
+    assert.equal(s.gitlabHost, HOST);
+    assert.equal(s.config.gitlabHost, HOST);
+  });
+
+  it('saves config with private permissions', async () => {
+    const saved = await server.ok('save_config', { config: { gitlabHost: 'https://gitlab.example.com/', maxDiffKb: 50, extraSkills: ['x'] } });
+    assert.equal(saved.gitlabHost, HOST);
+    assert.deepEqual(await server.ok('get_config'), saved);
+    assert.equal(fs.statSync(env.configDir).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(path.join(env.configDir, 'config.json')).mode & 0o777, 0o600);
+  });
+
+  it('discovers review and humanize skills from the three roots', async () => {
+    const d = await server.ok('discover_skills');
+    assert.equal(d.review.length, 5);
+    assert.deepEqual(d.humanize, [{ name: 'humanizer' }, { name: 'caveman' }]);
+    assert.deepEqual(d.missing, []);
+  });
+});
+
+describe('glab argument safety', () => {
+  it('accepts only read GETs and the single discussion POST', () => {
+    const p = 'projects/acme%2Fweb/merge_requests/7';
+    assertSafeGlabArgv(['api', '--hostname', HOST, p]);
+    assertSafeGlabArgv(['api', '--hostname', HOST, `${p}/diffs?per_page=100&page=1`]);
+    assertSafeGlabArgv(['api', '--method', 'POST', '--hostname', HOST, `${p}/discussions`, '--input', '/tmp/x.json', '--header', 'Content-Type: application/json']);
+    for (const bad of [
+      ['api', '--method', 'POST', '--hostname', HOST, `${p}/approve`, '--input', 'f', '--header', 'Content-Type: application/json'],
+      ['api', '--method', 'PUT', '--hostname', HOST, `${p}/merge`],
+      ['api', '-X', 'PUT', p],
+      ['api', '--hostname', HOST, `${p}/approve`],
+      ['api', '--hostname', HOST, p, '--method', 'DELETE'],
+      ['mr', 'merge', '7'],
+      ['api', '--method', 'POST', '--hostname', HOST, `${p}/discussions`, '--input', 'f'],
+    ]) assert.throws(() => assertSafeGlabArgv(bad), bad.join(' '));
+  });
+
+  it('has no approve, merge, rebase or close path in the bridge source', () => {
+    const dir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../bridge');
+    const sources = fs.readdirSync(dir).filter((f) => f.endsWith('.mjs')).map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]);
+    for (const [f, text] of sources) {
+      assert.doesNotMatch(text, /approve|rebase|\/merge['"`\s]|state_event|\/unapprove/i, f);
+      const hasMethod = /--method/.test(text);
+      assert.equal(hasMethod, f === 'glab.mjs', `--method only belongs in glab.mjs (${f})`);
+    }
+    assert.equal((sources.find(([f]) => f === 'glab.mjs')[1].match(/--method/g) || []).length, 1);
+  });
+});

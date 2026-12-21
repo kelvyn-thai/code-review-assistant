@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as S from '../src/app/state.js';
+
+const finding = (id, severity, extra = {}) => ({ id, severity, file: 'a.ts', line: 3, inline: true, included: true, comment: `c-${id}`, ...extra });
+const sessionWith = (findings, selected) => {
+  const s = S.newSession();
+  s.draft = { draftId: 'd', headSha: 'h', findings };
+  s.selected = new Set(selected ?? S.initialSelection(findings));
+  s.phase = 'draft';
+  return s;
+};
+
+test('review status badge follows the session phase', () => {
+  assert.equal(S.statusOf(undefined), 'not_reviewed');
+  assert.equal(S.statusOf({ phase: 'running' }), 'reviewing');
+  assert.equal(S.statusOf({ phase: 'draft' }), 'draft_ready');
+  assert.equal(S.statusOf({ phase: 'posted' }), 'posted');
+  assert.equal(S.statusOf({ phase: 'partial' }), 'partial');
+  assert.deepEqual(Object.values(S.REVIEW_STATUS).map((s) => s.label), ['Not reviewed', 'Reviewing', 'Draft ready', 'Posted', 'Partial']);
+});
+
+test('assignee filter is client side and lists assignees found in the MRs', () => {
+  const mrs = [{ id: 1, assignees: ['Sam', 'Lee'] }, { id: 2, assignees: ['Lee'] }, { id: 3, assignees: [] }];
+  assert.deepEqual(S.assigneesOf(mrs), ['Lee', 'Sam']);
+  assert.deepEqual(S.filterByAssignee(mrs, 'Sam').map((m) => m.id), [1]);
+  assert.equal(S.filterByAssignee(mrs, 'all').length, 3);
+});
+
+test('mergeMrs updates a known MR instead of duplicating it', () => {
+  assert.deepEqual(S.mergeMrs([{ id: 'a', t: 1 }], [{ id: 'a', t: 2 }, { id: 'b', t: 3 }]), [{ id: 'a', t: 2 }, { id: 'b', t: 3 }]);
+});
+
+test('suggestions start unselected and are grouped apart', () => {
+  const fs = [finding('1', 'Major'), finding('2', 'Suggestion'), finding('3', 'Minor')];
+  assert.deepEqual([...S.initialSelection(fs)], ['1', '3']);
+  assert.deepEqual(S.groupFindings(fs).suggestions.map((f) => f.id), ['2']);
+});
+
+test('post summary splits inline from MR-level and ignores already posted findings', () => {
+  const s = sessionWith([finding('1', 'Major'), finding('2', 'Minor', { inline: false }), finding('3', 'Minor')]);
+  assert.deepEqual(S.postSummary(s), { count: 3, inline: 2, mrLevel: 1 });
+  s.results.set('3', { findingId: '3', status: 'posted' });
+  assert.deepEqual(S.postableIds(s), ['1', '2']);
+});
+
+test('partial failure marks the MR Partial and keeps the failed finding postable', () => {
+  const s = sessionWith([finding('1', 'Major'), finding('2', 'Minor')]);
+  const phase = S.applyPostResults(s, [{ findingId: '1', status: 'posted' }, { findingId: '2', status: 'failed', error: 'bad position' }]);
+  assert.equal(phase, 'partial');
+  assert.deepEqual(S.postableIds(s), ['2']);
+  assert.equal(S.applyPostResults(s, [{ findingId: '2', status: 'skipped_duplicate' }]), 'posted');
+  assert.deepEqual(S.postableIds(s), []);
+});
+
+test('save_draft edits carry the edited comment and the inclusion flag', () => {
+  const s = sessionWith([finding('1', 'Major'), finding('2', 'Suggestion')]);
+  s.draft.findings[0].comment = 'edited';
+  assert.deepEqual(S.editsFor(s), [{ findingId: '1', comment: 'edited', included: true }, { findingId: '2', comment: 'c-2', included: false }]);
+});
+
+test('errors map to distinct kinds with plain messages', () => {
+  assert.equal(S.describeError({ code: 'server_not_connected' }).kind, 'bridge_offline');
+  assert.equal(S.describeError({ code: 'head_changed' }).kind, 'head_changed');
+  assert.equal(S.describeError({ code: 'busy' }).kind, 'busy');
+  const other = S.describeError({ code: 'review_failed', message: 'boom' });
+  assert.deepEqual([other.kind, other.message], ['review_error', 'boom']);
+});
+
+test('drop note names dropped and duplicate counts, and is empty when nothing was dropped', () => {
+  assert.equal(S.dropNote({ dropped: [{ reason: 'unrelated to the diff', count: 2 }], duplicatesSkipped: 1 }), 'Left out: 2 unrelated to the diff, 1 already commented.');
+  assert.equal(S.dropNote({ dropped: [], duplicatesSkipped: 0 }), '');
+});
+
+test('file label is file:line for inline findings and MR comment otherwise', () => {
+  assert.equal(S.fileLabel({ inline: true, file: 'src/a.ts', line: 4 }), 'src/a.ts:4');
+  assert.equal(S.fileLabel({ inline: false, file: 'src/a.ts', line: 4 }), 'MR comment');
+});
+
+test('preferences keep only short plain fields and drop anything unknown', () => {
+  assert.deepEqual(S.normalizePrefs({ channel: 'x', range: '7d', assignee: 'Sam', mrText: 'review text', token: 't' }), { channel: 'x', range: '7d', assignee: 'Sam' });
+  assert.deepEqual(S.normalizePrefs(null), { channel: '', range: '', assignee: 'all' });
+  assert.equal(S.normalizePrefs({ range: 'bogus' }).range, '');
+});
+
+test('links are only followed when https', () => {
+  assert.equal(S.isSafeLink('https://gitlab.example.com/a'), true);
+  assert.equal(S.isSafeLink('javascript:alert(1)'), false);
+});
+
+test('excluded skills parse from a comma list', () => {
+  assert.deepEqual(S.parseExcluded(' a, b ,,a\nc'), ['a', 'b', 'c']);
+});

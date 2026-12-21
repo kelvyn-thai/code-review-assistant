@@ -1,0 +1,41 @@
+const MR_PATH = /^\/(.+?)\/(?:-\/)?merge_requests\/(\d+)(?:\/(?:diffs|commits|pipelines))?\/?$/;
+const URL_CANDIDATE = /https?:\/\/[^\s<>|]+/g;
+const TRAILING_PUNCTUATION = /[)\].,;:!?'"]+$/;
+
+export function parseMrUrl(url) {
+  if (typeof url !== 'string') return null;
+  let parsed;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  const match = MR_PATH.exec(parsed.pathname);
+  if (!match) return null;
+  const [, projectPath, iidText] = match;
+  const iid = Number(iidText);
+  return {
+    host: parsed.host,
+    projectPath,
+    iid,
+    id: `${projectPath}!${iid}`,
+    url: `${parsed.protocol}//${parsed.host}/${projectPath}/-/merge_requests/${iid}`,
+  };
+}
+
+export function extractMrUrls(text, { host } = {}) {
+  if (typeof text !== 'string') return [];
+  const urls = [];
+  for (const [candidate] of text.matchAll(URL_CANDIDATE)) {
+    const mr = parseMrUrl(candidate.replace(TRAILING_PUNCTUATION, ''));
+    if (!mr || (host && mr.host !== host)) continue;
+    if (!urls.includes(mr.url)) urls.push(mr.url);
+  }
+  return urls;
+}
+
+export function dedupeMrs(mrs) {
+  const seen = new Set();
+  return mrs.filter((mr) => !seen.has(mr.id) && seen.add(mr.id));
+}
