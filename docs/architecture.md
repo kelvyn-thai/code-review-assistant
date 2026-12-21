@@ -88,6 +88,6 @@ Headless runs use the Claude profile of the bridge process (`CLAUDE_CONFIG_DIR` 
 
 `mcp` servers `Slack` and `host:cra-bridge`, `db`, `user`. Slack tool argument shapes are discovered at run time with `describeTool` and are UNVERIFIED until the connector is connected. A manual "paste MR links" box works without Slack. When a date range is requested, messages without a timestamp are excluded, and a connector reply with no usable timestamps at all is reported as unverified so the user adds links by hand. "Last N days" counts calendar days from the start of the local day. Slack thread replies are not read.
 
-## v0.1.0 limits
+## v1.0.0 limits
 
 Only the changed files are fetched for context (no imports, callers or types around the change). Findings must sit on added lines: merge-request-level findings about deleted or context lines are not supported. One review runs at a time; a batch of checked merge requests runs in sequence and stops at the first error, naming it and how many were not reviewed.
