@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "audience": "public",
+  "license": "MIT",
   "type": "module",
   "description": "Review GitLab merge requests shared in Slack with your own review skills and post the comments you choose",
   "scripts": {

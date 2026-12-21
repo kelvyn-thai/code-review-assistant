@@ -147,6 +147,7 @@ export function createReleasePackage({ tag } = {}) {
   files.push(
     { name: 'capabilities.json', data: readFileSync(join(root, 'release/capabilities.json')) },
     { name: 'INSTALL.md', data: readFileSync(join(root, 'release/INSTALL.md')) },
+    ...(existsSync(join(root, 'LICENSE')) ? [{ name: 'LICENSE', data: readFileSync(join(root, 'LICENSE')) }] : []),
     { name: 'version.json', data: Buffer.from(`${JSON.stringify(metadata, null, 2)}\n`) }
   );
   files.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
