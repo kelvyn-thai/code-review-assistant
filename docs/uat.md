@@ -4,6 +4,8 @@ Run this on your own machine with the Claude account you are allowed to use for 
 
 ## Setup
 
+Quickest: follow Quick install in the README (`node installer/cra.mjs doctor`, then `install`). The manual route below is the developer path.
+
 1. `npm install` is not needed. Run `npm test` and `npm run build`.
 2. Find the absolute paths: `which claude`, `which glab`, and this repository's `bridge/server.mjs`.
 3. Add the bridge to the Claude desktop app as a local MCP server named `cra-bridge` (command `node`, argument the absolute path to `bridge/server.mjs`, environment `CRA_CLAUDE_BIN` set to the absolute `claude` path). See [bridge/README.md](../bridge/README.md). Restart the app.
@@ -37,6 +39,11 @@ Mark each as PASS, FAIL or NOT RUN. Record the Claude app version and the date.
 | 19 | Keep a `review-codes-*` skill only in `~/.agents/skills` and add it under Extra review skills in Settings | It runs on the next review (it is copied into the run) |
 | 20 | Change the GitLab host in Settings and save | The merge request list, drafts and plans are cleared with a message |
 | 21 | Check two merge requests where one is docs-only, then Review checked | The docs-only one is listed as skipped and the other is still reviewed |
+| 22 | On a real machine: `node installer/cra.mjs doctor` from the extracted release, then `install --dry-run`, then `install` | Prerequisites listed with PASS/WARN/FAIL; the plan names the exact config entry and backup; only `cra-bridge` is added; other servers in the Desktop config are unchanged |
+| 23 | Restart Claude Desktop, then `node ~/.local/share/code-review-assistant/current/installer/cra.mjs doctor` | Handshake PASS with 10 tools; installed files match the manifest; Artifact and Slack consent shown as "cannot be checked from here" |
+| 24 | Publish the page with `artifact-prompt`, click Allow, open Settings | Bridge shows connected. Record whether the Artifact reached the bridge as `host:cra-bridge` (UNVERIFIED until this passes) |
+| 25 | `update --check`, then `update` against a real release | Asks before contacting GitHub; shows file names and sizes; verifies the checksum; keeps the previous version. `update --rollback` returns to it |
+| 26 | `uninstall`, then `doctor` | Only the `cra-bridge` entry is removed; backup exists; review config and state remain; `doctor` says not installed |
 
 ## Report
 

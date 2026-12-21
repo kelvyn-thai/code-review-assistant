@@ -10,6 +10,10 @@ Artifact page (UI)  --mcp: Slack-->  Slack connector (viewer credentials)
                                       '-- claude -p (headless, allowlisted review skills)
 ```
 
+## Installer
+
+`installer/cra.mjs` installs the bridge from the release zip, registers `cra-bridge` in the Claude Desktop config, checks health (`doctor`), updates, rolls back and uninstalls. It adds no runtime path to the bridge or the page: the bridge keeps its fixed tools, and the installer holds no credentials. Design, threat model, layout and exit codes: [installer.md](installer.md). Publishing the Artifact and the connector consent stay manual.
+
 ## Rules
 
 - The page never holds credentials. GitLab auth stays in `glab`. The review model never sees tokens.
@@ -86,7 +90,7 @@ Headless runs use the Claude profile of the bridge process (`CLAUDE_CONFIG_DIR` 
 
 ## Capabilities (see `release/capabilities.json`)
 
-`mcp` servers `Slack` and `host:cra-bridge`, `db`, `user`. Slack tool argument shapes are discovered at run time with `describeTool` and are UNVERIFIED until the connector is connected. A manual "paste MR links" box works without Slack. When a date range is requested, messages without a timestamp are excluded, and a connector reply with no usable timestamps at all is reported as unverified so the user adds links by hand. "Last N days" counts calendar days from the start of the local day. Slack thread replies are not read.
+`mcp` servers `Slack` and `host:cra-bridge`, `db`, `user`, and `desktop`. `desktop` is declared only so the page can show an "Install as an app" button when the Claude desktop runtime offers it (`install.state()` / `install.request()`); no file, process, shortcut or notification API is used, and the button is UNVERIFIED until clicked in a real Artifact. Slack tool argument shapes are discovered at run time with `describeTool` and are UNVERIFIED until the connector is connected. A manual "paste MR links" box works without Slack. When a date range is requested, messages without a timestamp are excluded, and a connector reply with no usable timestamps at all is reported as unverified so the user adds links by hand. "Last N days" counts calendar days from the start of the local day. Slack thread replies are not read.
 
 ## v1.0.0 limits
 

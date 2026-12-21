@@ -28,6 +28,8 @@ The GitLab host comes from `gitlabHost` in the saved config, or from `glab auth 
 
 ## Register in Claude Desktop
 
+The installer does this for you (see the README and `docs/installer.md`). The manual steps are below.
+
 Add an entry under `mcpServers` in the Claude Desktop config file, using the absolute path of this checkout:
 
 ```json

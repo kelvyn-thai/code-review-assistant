@@ -44,7 +44,12 @@ test('release package is complete, versioned and reproducible', async () => {
   assert.deepEqual(zip, readFileSync(join(app, 'release-assets', second.archiveName)));
 
   const entries = zipEntries(zip);
-  for (const name of ['index.html', 'src/app/main.js', 'capabilities.json', 'INSTALL.md', 'version.json']) assert.equal(entries.has(name), true, name);
+  for (const name of ['index.html', 'src/app/main.js', 'src/core/config.js', 'capabilities.json', 'INSTALL.md', 'LICENSE', 'version.json', 'package.json', 'manifest.json', 'bridge/server.mjs', 'bridge/tools.mjs', 'installer/cra.mjs', 'installer/zip.mjs']) assert.equal(entries.has(name), true, name);
+  assert.equal([...entries.keys()].some((n) => /^(tests|scripts|demo|dist|node_modules)\/|(^|\/)\./.test(n)), false);
+  const manifest = JSON.parse(entries.get('manifest.json'));
+  assert.equal(manifest.schemaVersion, 1);
+  assert.deepEqual(Object.keys(manifest.files), [...entries.keys()].filter((n) => n !== 'manifest.json'));
+  for (const [name, digest] of Object.entries(manifest.files)) assert.equal(createHash('sha256').update(entries.get(name)).digest('hex'), digest, name);
   assert.deepEqual(JSON.parse(entries.get('version.json')), { name: packageJson.name, version: packageJson.version, release: tag, entry: 'index.html', capabilities: 'capabilities.json' });
   const digest = createHash('sha256').update(zip).digest('hex');
   assert.equal(readFileSync(join(app, 'release-assets/SHA256SUMS'), 'utf8'), `${digest}  ${first.archiveName}\n`);

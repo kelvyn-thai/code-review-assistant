@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { crc32 } from '../installer/zip.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const UTF8_FLAG = 0x0800;
@@ -13,19 +14,7 @@ const walk = (dir) => readdirSync(dir).flatMap((name) => {
   return statSync(file).isDirectory() ? walk(file) : [file];
 });
 
-const crcTable = Array.from({ length: 256 }, (_, n) => {
-  let value = n;
-  for (let i = 0; i < 8; i += 1) value = (value & 1) ? (0xedb88320 ^ (value >>> 1)) : (value >>> 1);
-  return value >>> 0;
-});
-
-const crc32 = (data) => {
-  let crc = 0xffffffff;
-  for (const byte of data) crc = crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
-};
-
-function createStoredZip(entries) {
+export function createStoredZip(entries) {
   const localParts = [];
   const centralParts = [];
   let offset = 0;
@@ -126,6 +115,31 @@ export function validateBuild(dist, version) {
   if (unwanted.length) throw new Error(`unwanted release output: ${unwanted.join(', ')}`);
 }
 
+const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+
+export function buildManifest(files) {
+  return Object.fromEntries(files.filter((f) => f.name !== 'manifest.json').sort((a, b) => (a.name < b.name ? -1 : 1)).map((f) => [f.name, sha256(f.data)]));
+}
+
+const sortByName = (files) => files.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+export function collectPackageFiles({ dist, metadata, appRoot = root }) {
+  const rel = (base, file) => relative(base, file).split('\\').join('/');
+  const files = walk(dist).map((file) => ({ name: rel(dist, file), data: readFileSync(file) }));
+  for (const base of ['bridge', 'installer']) for (const file of walk(join(appRoot, base))) if (!/(^|\/)\./.test(rel(appRoot, file))) files.push({ name: rel(appRoot, file), data: readFileSync(file) });
+  files.push(
+    { name: 'package.json', data: readFileSync(join(appRoot, 'package.json')) },
+    { name: 'capabilities.json', data: readFileSync(join(appRoot, 'release/capabilities.json')) },
+    { name: 'INSTALL.md', data: readFileSync(join(appRoot, 'release/INSTALL.md')) },
+    ...(existsSync(join(appRoot, 'LICENSE')) ? [{ name: 'LICENSE', data: readFileSync(join(appRoot, 'LICENSE')) }] : []),
+    { name: 'version.json', data: Buffer.from(`${JSON.stringify(metadata, null, 2)}\n`) }
+  );
+  sortByName(files);
+  const manifest = { schemaVersion: 1, files: buildManifest(files) };
+  files.push({ name: 'manifest.json', data: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`) });
+  return sortByName(files);
+}
+
 // Input and output folders are fixed (<app>/dist and <app>/release-assets) so the recursive delete below can never reach anything else.
 export function createReleasePackage({ tag } = {}) {
   const dist = join(root, 'dist');
@@ -143,14 +157,7 @@ export function createReleasePackage({ tag } = {}) {
     entry: 'index.html',
     capabilities: 'capabilities.json'
   };
-  const files = walk(dist).map((file) => ({ name: relative(dist, file).split('\\').join('/'), data: readFileSync(file) }));
-  files.push(
-    { name: 'capabilities.json', data: readFileSync(join(root, 'release/capabilities.json')) },
-    { name: 'INSTALL.md', data: readFileSync(join(root, 'release/INSTALL.md')) },
-    ...(existsSync(join(root, 'LICENSE')) ? [{ name: 'LICENSE', data: readFileSync(join(root, 'LICENSE')) }] : []),
-    { name: 'version.json', data: Buffer.from(`${JSON.stringify(metadata, null, 2)}\n`) }
-  );
-  files.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const files = collectPackageFiles({ dist, metadata });
 
   rmSync(outputPath, { recursive: true, force: true });
   mkdirSync(outputPath, { recursive: true });

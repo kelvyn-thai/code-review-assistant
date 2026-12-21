@@ -399,8 +399,36 @@ async function runChecked() {
   }
 }
 
+async function offerInstall(claude) {
+  try {
+    const desktop = await claude?.use?.('desktop');
+    if (!desktop?.install) return;
+    const state = await desktop.install.state();
+    const note = $('install-note');
+    const btn = $('install-btn');
+    if (state === 'installed') {
+      note.textContent = 'Installed app';
+      note.hidden = false;
+    } else if (state === 'available') {
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        note.hidden = true;
+        try {
+          await desktop.install.request();
+        } catch {
+          note.textContent = 'Install failed. Try again from the Claude desktop app.';
+          note.hidden = false;
+        }
+        btn.disabled = false;
+      });
+      btn.hidden = false;
+    }
+  } catch {}
+}
+
 async function start() {
   const claude = window.claude;
+  offerInstall(claude);
   const mcp = await claude?.use?.('mcp');
   const db = await claude?.use?.('db');
   const user = await claude?.use?.('user');

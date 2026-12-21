@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+One-step onboarding.
+
+- "Install as an app" button in the page header, shown only when the Claude desktop runtime offers it (new `desktop` capability; not yet verified in a real Artifact).
+
+- `installer/cra.mjs` (`install`, `doctor`, `update`, `uninstall`, `status`, `artifact-prompt`; zero dependencies, macOS and Linux). It checks prerequisites and sign-ins, copies the bridge into a versioned folder behind a `current` link, merges only `mcpServers["cra-bridge"]` into the Claude Desktop config (backup, atomic write, confirmation for an entry it did not write), and prints the manual Artifact steps. `--dry-run` previews every command; without a terminal it needs `--yes`.
+- `doctor` verifies installed files against `manifest.json`, the config entry, and a real bridge handshake (initialize, tools/list, `bridge_status`). It never fetches GitLab or Slack data.
+- `update` checks the latest GitHub release only after consent, verifies the SHA-256 exactly, reads the zip with a strict stored-zip reader (no absolute paths, `..`, symlinks, duplicates or oversize entries), keeps the previous version for `update --rollback` and prunes the rest. `update --from <zip> --checksums <SHA256SUMS>` works offline.
+- `uninstall` removes only our entry and install folder; `--purge` is a separate confirmation for review config, state and signing key.
+- The release zip is now a full install package: `bridge/`, `installer/`, `package.json` and a `manifest.json` with a SHA-256 per file, besides the page, `capabilities.json`, `INSTALL.md`, `LICENSE` and `version.json`. `scripts/scan-release.sh` also allows the official glab install page and GitHub's release asset host.
+- README: Quick install with a copy-and-paste AI prompt, a no-AI path and the unavoidable manual steps. New `docs/installer.md`.
+
 ## [1.0.0]
 
 First release.
