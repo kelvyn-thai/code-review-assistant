@@ -24,13 +24,22 @@ A Claude Artifact page is the interface. A small local bridge runs on your machi
 - The `review-codes-*` skills you want to use, plus `humanizer` and `caveman` for comment polishing (all optional; missing ones are reported). The bridge finds them in `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`), `~/.agents/skills` and `~/.codex/skills` (the first folder wins on a name clash; a symlinked skill folder works, but symlinks nested inside a skill are not copied) and copies only the skills a run needs into that run's own folder
 - A Claude plan that supports Artifacts, the Slack connector and local MCP servers in the Claude desktop app
 
+The installer checks all of this for you. More in [docs/installer.md](docs/installer.md).
+
 ## Install
 
-1. Clone this repository and run `npm test`.
-2. Register the bridge as a local MCP server named `cra-bridge` in the Claude desktop app. The steps and environment variables are in [bridge/README.md](bridge/README.md).
-3. Connect the Slack connector in Claude and approve it.
-4. Publish `dist/` as an Artifact (`npm run build` first) and declare the capabilities listed in `release/capabilities.json`. Details: [docs/uat.md](docs/uat.md).
-5. Open **Settings** in the page and check that the bridge shows as connected.
+Open Claude (the desktop app with Claude Code, or Claude Code in a terminal), paste this, and answer its questions. It asks before it changes anything.
+
+```text
+Please install the Code Review Assistant for me. Get the latest release (not the main branch) from https://github.com/kelvyn-thai/code-review-assistant/releases and check its checksum. Then read the INSTALL.md inside the package and follow it.
+Check what is missing on my computer and tell me in plain words how to get it.
+Ask me before you change any existing settings.
+Never show my sign-in details or tokens.
+Guide me step by step through the sign-ins and the Artifact setup.
+At the end, give me a status report of what works and what I still need to do.
+```
+
+Everything else (manual steps, update, uninstall, unavoidable manual steps, developer setup, troubleshooting): [docs/installer.md](docs/installer.md).
 
 Configuration is yours alone: the bridge keeps it in `~/.config/code-review-assistant/`, and the page keeps preferences in your own per-user Artifact storage. There are no organization defaults in this repository.
 
@@ -51,6 +60,7 @@ Configuration is yours alone: the bridge keeps it in `~/.config/code-review-assi
 - `npm test`, `npm run build`
 - `npm run demo` serves the page with a fake runtime and synthetic data
 - `node scripts/package-release.mjs --validate-only`, `./scripts/scan-release.sh`, `npm run check:capabilities`
+- `npm run build && npm run package:release` builds the install package (zip and `SHA256SUMS`) in `release-assets/`
 
 ## Status
 
