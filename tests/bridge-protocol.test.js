@@ -113,14 +113,24 @@ describe('bridge MCP protocol', () => {
     assert.equal((await server.ok('save_config', { config: { gitlabHost: 'GitLab.Example.com' } })).gitlabHost, HOST);
   });
 
-  it('discovers review and humanize skills from the Claude skills folder only', async () => {
+  it('discovers review and humanize skills from the Claude, agents and codex skill folders', async () => {
+    skillFile(env.home, '.codex', 'review-codes-codex-only');
+    skillFile(env.home, '.codex', 'review-codes-code-quality', 'Shadowed copy');
     await server.stop();
     server = await startServer(env);
     const d = await server.ok('discover_skills');
-    assert.equal(d.review.length, 5);
-    assert.ok(!d.review.some((s) => s.name === 'review-codes-agents-only'));
+    assert.deepEqual(d.review.map((s) => s.name), ['review-codes-agents-only', 'review-codes-avoid-conflicting-tailwind-classes', 'review-codes-code-quality', 'review-codes-codex-only', 'review-codes-frontend-engineering', 'review-codes-react-hook-single-responsibility', 'review-codes-you-might-not-need-an-effect']);
+    assert.equal(d.review.find((s) => s.name === 'review-codes-code-quality').description, 'Synthetic review-codes-code-quality');
     assert.deepEqual(d.humanize, [{ name: 'humanizer' }, { name: 'caveman' }]);
     assert.deepEqual(d.missing, []);
+  });
+
+  it('finds a humanize skill that only lives in the agents folder', async () => {
+    fs.rmSync(path.join(env.home, '.claude', 'skills', 'caveman'), { recursive: true });
+    skillFile(env.home, '.agents', 'caveman');
+    await server.stop();
+    server = await startServer(env);
+    assert.deepEqual((await server.ok('discover_skills')).missing, []);
   });
 
   it('follows CLAUDE_CONFIG_DIR when it is set', async () => {
@@ -128,8 +138,8 @@ describe('bridge MCP protocol', () => {
     await server.stop();
     server = await startServer(env, { CLAUDE_CONFIG_DIR: path.join(env.root, 'profile') });
     const d = await server.ok('discover_skills');
-    assert.deepEqual(d.review.map((x) => x.name), ['review-codes-custom-only']);
-    assert.deepEqual(d.missing, ['humanizer', 'caveman']);
+    assert.deepEqual(d.review.map((x) => x.name), ['review-codes-agents-only', 'review-codes-code-quality', 'review-codes-codex-only', 'review-codes-custom-only']);
+    assert.deepEqual(d.missing, ['humanizer']);
   });
 });
 
@@ -137,6 +147,9 @@ describe('glab argument safety', () => {
   it('accepts only read GETs and the single discussion POST', () => {
     const p = 'projects/acme%2Fweb/merge_requests/7';
     assertSafeGlabArgv(['api', '--hostname', HOST, p]);
+    assertSafeGlabArgv(['api', '--hostname', HOST, 'user']);
+    assert.throws(() => assertSafeGlabArgv(['api', '--hostname', HOST, 'users']));
+    assert.throws(() => assertSafeGlabArgv(['api', '--hostname', HOST, 'user/emails']));
     assertSafeGlabArgv(['api', '--hostname', HOST, `${p}/diffs?per_page=100&page=1`]);
     assertSafeGlabArgv(['api', '--method', 'POST', '--hostname', HOST, `${p}/discussions`, '--input', '/tmp/x.json', '--header', 'Content-Type: application/json']);
     for (const bad of [

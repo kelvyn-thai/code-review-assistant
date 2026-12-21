@@ -1,12 +1,13 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { normalizeConfig } from '../src/core/config.js';
 import { BridgeError } from './proc.mjs';
 
 const MAX_DRAFTS = 20;
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+const SCOPED_KEY = /^[^|#]+\|[^#]+#[0-9a-f]+$/;
 const plain = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 
 export function createStore(dir = process.env.CRA_CONFIG_DIR || path.join(homedir(), '.config', 'code-review-assistant')) {
@@ -44,18 +45,24 @@ export function createStore(dir = process.env.CRA_CONFIG_DIR || path.join(homedi
       renameSync(file, `${file}.corrupt-${Date.now()}`);
       throw new BridgeError('state_corrupt', 'The bridge state file was damaged and has been moved aside. Retry to start from an empty state.');
     }
-    return { schemaVersion: SCHEMA_VERSION, posted: plain(s.posted), drafts: plain(s.drafts) };
+    // Version 1 keyed posted comments by merge request alone, which would collide across GitLab hosts; those keys are ignored.
+    const posted = Object.fromEntries(Object.entries(plain(s.posted)).filter(([k]) => SCOPED_KEY.test(k)));
+    return { schemaVersion: SCHEMA_VERSION, posted, drafts: plain(s.drafts) };
   };
   const key = () => {
     const file = path.join(dir, 'signing.key');
     try {
-      return readFileSync(file, 'utf8').trim();
-    } catch {
-      const fresh = randomBytes(32).toString('hex');
-      writeFileSync(file, fresh, { mode: 0o600 });
-      chmodSync(file, 0o600);
-      return fresh;
-    }
+      const stored = readFileSync(file, 'utf8').trim();
+      if (/^[0-9a-f]{64}$/.test(stored)) {
+        chmodSync(file, 0o600);
+        return stored;
+      }
+      rmSync(file);
+    } catch {}
+    const fresh = randomBytes(32).toString('hex');
+    writeFileSync(file, fresh, { mode: 0o600, flag: 'wx' });
+    chmodSync(file, 0o600);
+    return fresh;
   };
   const mac = (scope, fp) => createHmac('sha256', key()).update(`${scope}\n${fp}`).digest('hex').slice(0, 32);
 
@@ -81,10 +88,10 @@ export function createStore(dir = process.env.CRA_CONFIG_DIR || path.join(homedi
       s.drafts = Object.fromEntries(keep.map((d) => [d.draftId, d]));
       write('state.json', s);
     },
-    isPosted: (mrId, fp) => Object.hasOwn(state().posted, `${mrId}#${fp}`),
-    markPosted(mrId, fp, info) {
+    isPosted: (scope, fp) => Object.hasOwn(state().posted, `${scope}#${fp}`),
+    markPosted(scope, fp, info) {
       const s = state();
-      s.posted[`${mrId}#${fp}`] = { ...info, at: Date.now() };
+      s.posted[`${scope}#${fp}`] = { ...info, at: Date.now() };
       write('state.json', s);
     },
   };

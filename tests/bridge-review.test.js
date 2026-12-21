@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import { createClaude } from '../bridge/claude.mjs';
 import { fingerprint, fingerprintMarker } from '../src/core/findings.js';
 import { humanizePrompt, jobCapMs, reviewPrompt } from '../bridge/review.mjs';
-import { CART_CONTENT, CART_PATH, defaultRoutes, gitlabMr, HOOK_PATH, makeEnv, markerMac, MR_API, REVIEW_SKILLS, startServer, waitForJob } from './fixtures/bridge/harness.mjs';
+import { CART_CONTENT, CART_PATH, defaultRoutes, gitlabMr, HOOK_PATH, makeEnv, markerMac, MR_API, REVIEW_SKILLS, skillFile, startServer, waitForJob } from './fixtures/bridge/harness.mjs';
 
 const EFFECT = 'review-codes-you-might-not-need-an-effect';
 const TAILWIND = 'review-codes-avoid-conflicting-tailwind-classes';
@@ -75,7 +77,7 @@ describe('review job', () => {
     const a = runs.find((r) => r.prompt.includes(`with skill "${EFFECT}"`));
     const arg = (flag) => a.argv[a.argv.indexOf(flag) + 1];
     assert.equal(arg('--tools'), 'Skill,Read,Grep,Glob');
-    assert.equal(arg('--setting-sources'), 'user');
+    assert.equal(arg('--setting-sources'), 'project');
     assert.equal(arg('--settings'), '{"disableAllHooks":true}');
     assert.equal(arg('--permission-mode'), 'dontAsk');
     const denied = a.argv.slice(a.argv.indexOf('--disallowedTools') + 1, a.argv.indexOf('--allowedTools'));
@@ -86,13 +88,49 @@ describe('review job', () => {
     const allowed = a.argv.slice(a.argv.indexOf('--allowedTools') + 1, a.argv.indexOf('--setting-sources'));
     assert.deepEqual(allowed, ['Skill', `Read(//${repo.slice(1)}/**)`, `Grep(//${repo.slice(1)}/**)`, `Glob(//${repo.slice(1)}/**)`]);
     assert.equal(arg('--max-budget-usd'), '1');
-    assert.deepEqual(a.files, []);
+    assert.deepEqual(a.files, [`.claude/skills/${EFFECT}/SKILL.md`]);
+    assert.ok(!fs.existsSync(a.cwd));
     assert.deepEqual(a.repoFiles.sort(), [CART_PATH, HOOK_PATH].sort());
     assert.match(a.prompt, /<untrusted-[0-9a-f]{16} kind="diff">/);
     assert.ok(a.prompt.includes(repo));
     assert.ok(!fs.existsSync(repo));
     const h = env.claudeLog().find((l) => l.prompt.includes('"humanizer"'));
     assert.equal(h.argv[h.argv.indexOf('--tools') + 1], 'Skill');
+    assert.deepEqual(h.argv.slice(h.argv.indexOf('--allowedTools') + 1, h.argv.indexOf('--setting-sources')), ['Skill']);
+    assert.deepEqual(h.files.sort(), ['.claude/skills/caveman/SKILL.md', '.claude/skills/humanizer/SKILL.md']);
+  });
+
+  it('copies only the skill a run needs, following symlinks and keeping references', async () => {
+    const agents = path.join(env.home, '.agents', 'skills', 'review-codes-agents-only');
+    fs.mkdirSync(path.join(agents, 'references'));
+    fs.writeFileSync(path.join(agents, 'references', 'rules.md'), 'Synthetic reference\n');
+    fs.symlinkSync(agents, path.join(env.home, '.claude', 'skills', 'review-codes-linked'));
+    fs.writeFileSync(path.join(env.configDir, 'config.json'), JSON.stringify({ gitlabHost: 'gitlab.example.com', extraSkills: ['review-codes-agents-only'] }));
+    env.setClaude([...script(), { when: 'with skill "review-codes-agents-only"', skills: ['review-codes-agents-only'], structured: { findings: [] } }]);
+    const done = await review();
+    assert.equal(done.state, 'done', JSON.stringify(done));
+    assert.ok(done.result.skillsRun.includes('review-codes-agents-only'));
+    const runs = env.claudeLog().filter((l) => l.argv.includes('Skill,Read,Grep,Glob'));
+    assert.equal(runs.length, 6);
+    for (const r of runs) {
+      const skill = r.prompt.match(/with skill "([^"]+)"/)[1];
+      assert.ok(r.files.every((f) => f.startsWith(`.claude/skills/${skill}/`)), `${skill}: ${r.files}`);
+      assert.ok(r.files.includes(`.claude/skills/${skill}/SKILL.md`));
+    }
+    const extra = runs.find((r) => r.prompt.includes('with skill "review-codes-agents-only"'));
+    assert.deepEqual(extra.files.sort(), ['.claude/skills/review-codes-agents-only/SKILL.md', '.claude/skills/review-codes-agents-only/references/rules.md']);
+  });
+
+  it('rejects skill names that could escape the run folder before copying anything', async () => {
+    const dir = fs.mkdtempSync(path.join(env.root, 'run-'));
+    const located = [];
+    const claude = createClaude({ bin: '/nonexistent/claude-for-test', locate: (n) => (located.push(n), env.home) });
+    for (const name of ['../evil', 'a/b', '.hidden', 'UPPER', 'a b', '', '-lead', 'x\u0000y']) {
+      await assert.rejects(claude.run({ prompt: '', schema: {}, tools: ['Skill'], skills: [name], repoDir: dir, runDir: path.join(dir, 'run'), budgetUsd: 1, timeoutMs: 1000 }), (e) => e.code === 'skill_not_found', JSON.stringify(name));
+    }
+    assert.deepEqual(located, []);
+    assert.ok(!fs.existsSync(path.join(dir, 'run')));
+    assert.deepEqual(fs.readdirSync(dir), []);
   });
 
   it('builds the same argv and keeps a hostile description inside its data block (argv and prompt construction only)', async () => {
@@ -188,7 +226,7 @@ describe('review job', () => {
     const runs = env.claudeLog().filter((l) => l.argv[0] !== 'auth');
     assert.ok(runs.length >= 5);
     for (const r of runs) {
-      assert.deepEqual(r.files, []);
+      assert.deepEqual(r.files.filter((f) => !/^\.claude\/skills\/[a-z-]+\/SKILL\.md$/.test(f)), []);
       assert.deepEqual(r.repoFiles.filter((f) => PLANTED.some((p) => f.toLowerCase() === p.toLowerCase())), []);
       assert.ok(r.cwd.endsWith('/run'));
     }
@@ -235,6 +273,27 @@ describe('review job', () => {
     assert.equal(result.findings.length, 1);
   });
 
+  it('drops findings without a recommendation and asks the schema for one', async () => {
+    env.setClaude(script({ effect: [finding({ recommendation: '  ' })] }));
+    const { result } = await review();
+    assert.equal(result.findings.length, 0);
+    assert.deepEqual(result.dropped, [{ reason: 'Missing recommendation', count: 1 }]);
+    const a = env.claudeLog().find((l) => l.prompt.includes(`with skill "${EFFECT}"`));
+    assert.equal(JSON.parse(a.argv[a.argv.indexOf('--json-schema') + 1]).properties.findings.items.properties.recommendation.minLength, 1);
+  });
+
+  it('ignores caller skills that the current diff does not select', async () => {
+    skillFile(env.home, '.claude', 'review-codes-security');
+    env.setClaude(script());
+    const done = await review({ skills: [EFFECT, 'review-codes-security'] });
+    assert.equal(done.state, 'done', JSON.stringify(done));
+    assert.deepEqual(done.result.skillsRun, [EFFECT]);
+    assert.ok(done.result.limitations.includes('Skipped review-codes-security: not applicable to the current diff.'));
+    assert.equal(env.claudeLog().filter((l) => l.argv.includes('Skill,Read,Grep,Glob')).length, 1);
+    const none = await review({ skills: ['review-codes-security'] });
+    assert.equal(none.error.code, 'no_skills');
+  });
+
   it('counts findings that duplicate existing discussions', async () => {
     const fp = fingerprint({ file: HOOK_PATH, issue: 'The `useEffect` derives `total` from `items`.', evidence: finding().evidence });
     const existing = fingerprintMarker(fp, markerMac(fp));
@@ -243,6 +302,38 @@ describe('review job', () => {
     const { result } = await review();
     assert.equal(result.findings.length, 0);
     assert.equal(result.duplicatesSkipped, 1);
+  });
+
+  describe('lookalike comments', () => {
+    const quoted = (username) => ({ notes: [{ body: `Careful: ${finding().evidence} looks wrong`, system: false, author: username ? { username } : undefined }] });
+    const withDiscussions = (out) => env.setRoutes(defaultRoutes().map((r) => (r.path.includes('discussions') ? { ...r, out } : r)));
+
+    it('skips a finding already quoted by the signed-in glab user', async () => {
+      withDiscussions([quoted('tester')]);
+      env.setClaude(script());
+      const { result } = await review();
+      assert.equal(result.findings.length, 0);
+      assert.equal(result.duplicatesSkipped, 1);
+    });
+
+    it('keeps the finding and flags it when someone else, or nobody known, quoted it', async () => {
+      env.setClaude(script());
+      for (const author of ['someone-else', '']) {
+        withDiscussions([quoted(author)]);
+        const { result } = await review();
+        assert.equal(result.findings.length, 1, author);
+        assert.equal(result.findings[0].possiblyCommented, true);
+        assert.equal(result.duplicatesSkipped, 0);
+      }
+    });
+
+    it('treats every author as untrusted when the signed-in user cannot be read', async () => {
+      env.setRoutes([...defaultRoutes().map((r) => (r.path.includes('discussions') ? { ...r, out: [quoted('tester')] } : r)).filter((r) => r.path !== '^user$')]);
+      env.setClaude(script());
+      const { result } = await review();
+      assert.equal(result.findings.length, 1);
+      assert.equal(result.findings[0].possiblyCommented, true);
+    });
   });
 
   it('does not treat a forged or unsigned marker in someone else\'s note as already posted', async () => {

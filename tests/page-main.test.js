@@ -49,6 +49,15 @@ test('the built page wiring runs find -> select -> review -> post against the de
   await until(() => el('mr-list').find((n) => n.className === 'row' || n.className === 'row is-selected').length === 3);
   assert.match(el('manual-msg').textContent, /3 new merge requests added/);
 
+  el('manual').value = 'https://gitlab.example.com/acme/dashboard/-/blob/main/a.ts and https://example.com/x';
+  el('manual-form').fire('submit');
+  await until(() => el('manual-msg').textContent.includes('ignored'));
+  assert.equal(el('manual-msg').textContent, 'No merge request links found. 2 links ignored (not merge requests).');
+  el('manual').value = 'https://gitlab.example.com/acme/dashboard/-/merge_requests/1537 https://gitlab.example.com/acme/dashboard/-/blob/main/a.ts';
+  el('manual-form').fire('submit');
+  await until(() => el('manual-msg').textContent.includes('already in the list'));
+  assert.match(el('manual-msg').textContent, /1 already in the list\. 1 link ignored \(not merge requests\)\.$/);
+
   el('mr-list').find((n) => n.tag === 'button' && n.className === 'row-main')[0].fire('click');
   await until(() => el('detail').textContent.includes('Review skills (2)'));
   assert.equal(el('manual-msg').textContent, '');
@@ -88,6 +97,16 @@ test('the built page wiring runs find -> select -> review -> post against the de
   el('settings-dialog').find((n) => n.tag === 'form')[0].fire('submit');
   await until(() => el('settings-msg').textContent.includes('Saved'));
   assert.equal(host.value, 'gitlab.example.com');
+
+  // A different host invalidates every merge request, plan and draft that came from the old one.
+  host.value = 'other.example.com';
+  el('settings-dialog').find((n) => n.tag === 'form')[0].fire('submit');
+  await until(() => el('settings-msg').textContent.includes('cleared'));
+  assert.equal(host.value, 'other.example.com');
+  assert.match(el('settings-msg').textContent, /The GitLab host changed, so the merge request list, drafts and plans were cleared/);
+  assert.equal(el('mr-list').find((n) => n.className.startsWith('row')).length, 0);
+  assert.match(el('detail').textContent, /Select a merge request/);
+  assert.equal(el('review-checked').hidden, true);
 
   const uses = EVIDENCE['connector-passthrough'].uses.map((u) => u.replace(/^mcp:/, ''));
   for (const use of uses) assert.ok(globalThis.__calls.includes(use), `not exercised by this test: ${use}`);

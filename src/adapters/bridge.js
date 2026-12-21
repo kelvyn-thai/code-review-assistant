@@ -16,7 +16,7 @@ export function bridgeClient(call) {
     resolveMrs: (urls) => call('host:cra-bridge', 'resolve_mrs', { urls }),
     discoverSkills: () => call('host:cra-bridge', 'discover_skills', {}),
     planReview: (mrId, profile) => call('host:cra-bridge', 'plan_review', profile ? { mrId, profile } : { mrId }),
-    reviewStart: (mrId, profile, skills) => call('host:cra-bridge', 'review_start', { mrId, ...(profile ? { profile } : {}), ...(skills ? { skills } : {}) }),
+    reviewStart: (mrId, profile, skills) => call('host:cra-bridge', 'review_start', { mrId, ...(profile ? { profile } : {}), ...(skills?.length ? { skills } : {}) }),
     reviewStatus: (jobId) => call('host:cra-bridge', 'review_status', { jobId }),
     saveDraft: (draftId, edits) => call('host:cra-bridge', 'save_draft', { draftId, edits }),
     postDraft: (draftId, findingIds, expectedHeadSha) => call('host:cra-bridge', 'post_draft', { draftId, findingIds, confirm: true, expectedHeadSha }),

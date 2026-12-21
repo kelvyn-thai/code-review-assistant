@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { useDocument, preserveFocus, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, renderBanner, updateCounts, h } from '../src/app/view.js';
+import { useDocument, preserveFocus, focusOutcome, stageLabel, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, renderBanner, updateCounts, h } from '../src/app/view.js';
 import { newSession, initialSelection, REPO_URL } from '../src/app/state.js';
 
 // Minimal DOM double: enough to run the real render functions without a browser or a new dependency.
@@ -92,9 +92,9 @@ test('running state shows progress and disables the run button; error state offe
   const root = new Node('section');
   const s = newSession();
   s.phase = 'running';
-  s.stage = 'running_skills';
+  s.stage = 'review';
   const refs = renderDetail(root, { mr, session: s, profiles, profile: 'frontend', ui: {} }, handlers);
-  assert.match(root.textContent, /Running skills…/);
+  assert.match(root.textContent, /Running review skills…/);
   assert.equal(refs.run.disabled, true);
   const e = newSession();
   e.error = { kind: 'head_changed', message: 'new commits' };
@@ -310,6 +310,64 @@ test('focus returns to the same control, or to the progress region, after a re-r
   } finally {
     fakeDoc.activeElement = prev;
     fakeDoc.querySelector = prevQuery;
+    delete fakeDoc.body;
+  }
+});
+
+test('stage labels cover every real bridge stage and fall back readably', () => {
+  assert.equal(stageLabel('diff'), 'Reading the merge request…');
+  assert.equal(stageLabel('review'), 'Running review skills…');
+  assert.equal(stageLabel('validate'), 'Checking findings against the diff…');
+  assert.equal(stageLabel('humanize'), 'Polishing comments…');
+  assert.equal(stageLabel('starting'), 'Starting…');
+  assert.equal(stageLabel(''), 'Running…');
+  assert.equal(stageLabel('some_new-stage'), 'Some new stage…');
+});
+
+test('a finding that someone may have already commented on says so', () => {
+  const s = draftSession();
+  s.draft = { ...s.draft, findings: [{ ...findings[0], possiblyCommented: true }, findings[1]] };
+  const { root } = detailOf(s);
+  assert.equal((root.textContent.match(/Someone may already have commented on this/g) || []).length, 1);
+});
+
+test('the post outcome, a post error and a review error are focusable targets for focusOutcome', () => {
+  const s = draftSession();
+  s.outcome = { tone: 'ok', text: '1 posted, 0 skipped as duplicates, 0 failed.' };
+  const marked = (root) => root.find((n) => n.attrs['data-outcome'] !== undefined);
+  let root = detailOf(s).root;
+  assert.equal(marked(root).length, 1);
+  assert.equal(marked(root)[0].attrs.tabindex, '-1');
+  assert.equal(marked(root)[0].attrs.role, 'status');
+  s.postError = { kind: 'post_error', step: 'post', message: 'x', detail: '' };
+  root = detailOf(s).root;
+  assert.equal(marked(root)[0].attrs.role, 'alert');
+  const failed = newSession();
+  failed.error = { kind: 'review_error', message: 'bad', detail: '' };
+  root = detailOf(failed).root;
+  assert.equal(marked(root)[0].attrs.role, 'alert');
+  assert.equal(marked(root)[0].attrs.tabindex, '-1');
+});
+
+test('focusOutcome moves focus to the result when focus was lost or inside the panel, never from elsewhere', () => {
+  const calls = [];
+  const target = { focus: () => calls.push('outcome') };
+  const panel = { contains: (el) => el.inside === true, querySelector: (sel) => (sel === '[data-outcome]' ? target : null) };
+  const body = {};
+  const prev = fakeDoc.activeElement;
+  fakeDoc.body = body;
+  try {
+    fakeDoc.activeElement = body;
+    focusOutcome(panel);
+    fakeDoc.activeElement = { inside: true };
+    focusOutcome(panel);
+    assert.deepEqual(calls.splice(0), ['outcome', 'outcome']);
+    fakeDoc.activeElement = { inside: false };
+    focusOutcome(panel);
+    assert.deepEqual(calls, []);
+    focusOutcome({ contains: () => false, querySelector: () => null });
+  } finally {
+    fakeDoc.activeElement = prev;
     delete fakeDoc.body;
   }
 });

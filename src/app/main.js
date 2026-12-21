@@ -1,12 +1,12 @@
 import { resolveRange } from '../core/date-range.js';
-import { extractMrUrls } from '../core/mr-url.js';
+import { countOtherLinks, extractMrUrls } from '../core/mr-url.js';
 import { PROFILES } from '../core/skills.js';
 import { connectorCaller } from '../adapters/connector.js';
 import { stateStore } from '../adapters/storage.js';
 import { bridgeClient, isBridgeOffline, pollReview } from '../adapters/bridge.js';
 import { slackClient, ARGS_UNKNOWN, UNVERIFIED } from '../adapters/slack.js';
-import { RANGE_PRESETS, UNASSIGNED, newSession, assigneesOf, filterByAssignee, mergeMrs, initialSelection, postableIds, postSummary, editsFor, applyPostResults, describeError, describePostError, describeSave, hasUnpostedWork, commentProblems, commentsText, normalizePrefs, parseExcluded, mrLabel } from './state.js';
-import { renderBanner, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, updateCounts, openDialog, closeDialog, preserveFocus, stageLabel, h } from './view.js';
+import { RANGE_PRESETS, UNASSIGNED, newSession, assigneesOf, filterByAssignee, mergeMrs, initialSelection, postableIds, postSummary, editsFor, applyPostResults, describeError, describePostError, describeSave, hasUnpostedWork, commentProblems, commentsText, normalizePrefs, parseExcluded, mrLabel, ignoredLinksNote } from './state.js';
+import { renderBanner, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, updateCounts, openDialog, closeDialog, preserveFocus, focusOutcome, stageLabel, h } from './view.js';
 
 const $ = (id) => document.getElementById(id);
 const PROFILE_OPTIONS = Object.entries(PROFILES).map(([value, p]) => ({ value, label: p.label ?? value }));
@@ -183,6 +183,7 @@ async function runReview(id) {
     if (isBridgeOffline(e)) { app.bridge = 'offline'; renderNotices(); }
   }
   renderAll();
+  if (s.error && app.selectedId === id) focusOutcome($('detail'));
 }
 
 function openConfirm() {
@@ -218,10 +219,11 @@ async function postComments(id) {
   }
   s.posting = false;
   renderAll();
+  if (app.selectedId === id) focusOutcome($('detail'));
 }
 
-async function resolveAndAdd(urls, label) {
-  if (!urls.length) { say('manual-msg', 'No merge request links found.'); return; }
+async function resolveAndAdd(urls, label, ignored = 0) {
+  if (!urls.length) { say('manual-msg', `No merge request links found.${ignoredLinksNote(ignored)}`); return; }
   say('manual-msg', `Resolving ${urls.length} ${urls.length === 1 ? 'link' : 'links'}…`);
   try {
     const { mrs = [], errors = [] } = await viaBridge(() => bridge.resolveMrs(urls));
@@ -230,7 +232,7 @@ async function resolveAndAdd(urls, label) {
     app.mrs = mergeMrs(app.mrs, mrs);
     const bad = errors.map((e) => `${e.url} (${describeError({ code: e.code }).message})`);
     const already = mrs.length - added;
-    say('manual-msg', `${label}${added ? `${added} new merge ${added === 1 ? 'request' : 'requests'} added.` : 'No new merge requests.'}${already ? ` ${already} already in the list.` : ''}${bad.length ? ` Skipped: ${bad.join('; ')}` : ''}`);
+    say('manual-msg', `${label}${added ? `${added} new merge ${added === 1 ? 'request' : 'requests'} added.` : 'No new merge requests.'}${already ? ` ${already} already in the list.` : ''}${bad.length ? ` Skipped: ${bad.join('; ')}` : ''}${ignoredLinksNote(ignored)}`);
     if (!app.selectedId && mrs.length) app.selectedId = mrs[0].id;
     renderAll();
     if (app.selectedId && !sessionOf(app.selectedId).planned) planFor(app.selectedId);
@@ -336,11 +338,17 @@ async function openSettings() {
     onSave: async (refs) => {
       const next = { ...app.config, gitlabHost: refs.host.value.trim(), defaultProfile: refs.profile.value, defaultRange: refs.range.value, excludedSkills: parseExcluded(refs.excluded.value) };
       if (reviewSkills.length) next.extraSkills = refs.extras.filter((c) => c.checked).map((c) => c.value);
+      const before = app.config?.gitlabHost ?? '';
       try {
         app.config = await viaBridge(() => bridge.saveConfig(next));
         app.profile = app.config.defaultProfile;
         refs.host.value = app.config.gitlabHost;
-        $('settings-msg').textContent = describeSave(next, app.config).text;
+        const cleared = before !== app.config.gitlabHost && app.mrs.length > 0;
+        if (cleared) {
+          Object.assign(app, { mrs: [], sessions: new Map(), selectedId: null, checked: new Set() });
+          renderAll();
+        }
+        $('settings-msg').textContent = `${describeSave(next, app.config).text}${cleared ? ' The GitLab host changed, so the merge request list, drafts and plans were cleared. Find merge requests again.' : ''}`;
       } catch (e) {
         $('settings-msg').textContent = `Not saved: ${describeError(e).message}`;
       }
@@ -365,19 +373,27 @@ async function runChecked() {
   syncReviewChecked();
   say('queue-msg', '');
   const queue = checkedVisible();
+  const noSkills = [];
   try {
     for (const [i, id] of queue.entries()) {
+      const mr = app.mrs.find((m) => m.id === id);
       const s = sessionOf(id);
-      if (s.phase === 'running' || s.phase === 'posted' || hasUnpostedWork(s)) continue;
+      if (!mr || s.phase === 'running' || s.phase === 'posted' || hasUnpostedWork(s)) continue;
       app.selectedId = id;
       if (!s.planned) await planFor(id);
+      if (s.planned && !s.planned.selected.length) {
+        noSkills.push(mrLabel(mr));
+        renderAll();
+        continue;
+      }
       await runReview(id);
       if (s.error) {
         const left = queue.slice(i + 1).filter((x) => sessionOf(x).phase === 'idle').length;
-        say('queue-msg', `Queue stopped at ${mrLabel(app.mrs.find((m) => m.id === id))}: ${s.error.message.replace(/\.$/, '')}; ${left} not reviewed.`);
-        break;
+        say('queue-msg', `Queue stopped at ${mrLabel(mr)}: ${s.error.message.replace(/\.$/, '')}; ${left} not reviewed.`);
+        return;
       }
     }
+    if (noSkills.length) say('queue-msg', `Skipped ${noSkills.length} with no applicable review skill: ${noSkills.join(', ')}.`);
   } finally {
     app.runningChecked = false;
     syncReviewChecked();
@@ -416,7 +432,7 @@ async function start() {
     renderAll();
   });
   $('find-form').addEventListener('submit', findFromSlack);
-  $('manual-form').addEventListener('submit', (e) => { e.preventDefault(); resolveAndAdd(extractMrUrls($('manual').value), ''); });
+  $('manual-form').addEventListener('submit', (e) => { e.preventDefault(); const text = $('manual').value; resolveAndAdd(extractMrUrls(text), '', countOtherLinks(text)); });
   $('settings-btn').addEventListener('click', openSettings);
   $('review-checked').addEventListener('click', runChecked);
 

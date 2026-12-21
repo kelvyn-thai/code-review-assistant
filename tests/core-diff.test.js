@@ -130,3 +130,24 @@ test('findEvidenceLine accepts a hint on any line of a multi-line match', () => 
   assert.equal(findEvidenceLine(t, 'foo(\na,\nb,', () => true, 9), 7);
   assert.equal(findEvidenceLine(t, 'foo(\na,\nb,', () => true, 10), AMBIGUOUS);
 });
+
+test('findEvidenceLine does not match inside a longer identifier', () => {
+  const t = 'return userWithoutAuthorization;\nreturn user;\nconst xuser = 1;\n';
+  assert.equal(findEvidenceLine(t, 'return user'), 2);
+  assert.equal(findEvidenceLine('return userWithoutAuthorization;\n', 'return user'), -1);
+  assert.equal(findEvidenceLine('const xuser = 1;\n', 'user = 1'), -1);
+  assert.equal(findEvidenceLine('const user = 1;\n', 'user = 1'), 1);
+  assert.equal(findEvidenceLine('foo.bar(x);\n', '.bar('), 1);
+  assert.equal(findEvidenceLine('foobar(x);\n', 'bar(x)'), -1);
+  assert.equal(findEvidenceLine('a$user();\n', 'user()'), -1);
+  assert.equal(findEvidenceLine('return userWithoutAuthorization; return user;\n', 'return user'), 1);
+});
+
+test('findEvidenceLine ignores comment-only lines unless the evidence is itself a comment', () => {
+  const t = '// return user.token;\n/* return user.token; */\n * return user.token;\n<!-- return user.token; -->\nreturn user.token;\n';
+  assert.equal(findEvidenceLine(t, 'return user.token;'), 5);
+  assert.equal(findEvidenceLine('// return user.token;\n', 'return user.token;'), -1);
+  assert.equal(findEvidenceLine('// TODO remove user.token\n', '// TODO remove user.token'), 1);
+  assert.equal(findEvidenceLine('const a = 1; // return user.token;\n', 'return user.token;'), 1);
+  assert.equal(findEvidenceLine('x\n// foo(\n// a)\nfoo(\na)\n', 'foo(\na)'), 4);
+});

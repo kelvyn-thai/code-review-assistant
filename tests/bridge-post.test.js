@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { fingerprint, fingerprintMarker } from '../src/core/findings.js';
+import { createPublisher } from '../bridge/publish.mjs';
 import { assertSafeGlabArgv, defaultRoutes, gitlabMr, HEAD, HOOK_PATH, makeEnv, markerMac, MR_API, MR_URL, startServer } from './fixtures/bridge/harness.mjs';
 
 const DISCUSSIONS = `${MR_API}/discussions`;
@@ -13,6 +14,7 @@ const mk = (issue, line) => {
 const A = mk('Alpha problem', 4);
 const B = mk('Bravo problem', 5);
 const MR = { id: 'acme/web!7', url: MR_URL, host: 'gitlab.example.com', projectPath: 'acme/web', iid: 7, headSha: HEAD };
+const postedKey = (fp, scope = `${MR.host}|${MR.id}`) => `${scope}#${fp}`;
 
 function seed(env, findings = [A, B]) {
   fs.mkdirSync(env.configDir, { recursive: true, mode: 0o700 });
@@ -49,7 +51,7 @@ describe('post_draft', () => {
     assert.deepEqual(body.position, { position_type: 'text', base_sha: 'b'.repeat(40), start_sha: 'c'.repeat(40), head_sha: HEAD, old_path: HOOK_PATH, new_path: HOOK_PATH, new_line: 4 });
     assert.ok(body.body.includes(signed(A.id)));
     assert.ok(body.body.includes('Alpha problem'));
-    assert.equal(env.state().posted[`${MR.id}#${A.id}`].mode, 'inline');
+    assert.equal(env.state().posted[postedKey(A.id)].mode, 'inline');
     assert.ok(!JSON.stringify(p.argv).includes('Alpha'));
   });
 
@@ -61,7 +63,7 @@ describe('post_draft', () => {
     const note = JSON.parse(posts(env)[1].body);
     assert.equal(note.position, undefined);
     assert.ok(note.body.includes(`\`${HOOK_PATH}:4\``));
-    assert.equal(env.state().posted[`${MR.id}#${A.id}`].mode, 'mr_note');
+    assert.equal(env.state().posted[postedKey(A.id)].mode, 'mr_note');
   });
 
   it('does not retry a post that failed for another reason', async () => {
@@ -70,7 +72,7 @@ describe('post_draft', () => {
     assert.deepEqual(r.results, [{ findingId: A.id, status: 'failed', mode: 'inline', error: 'post_failed' }]);
     assert.equal(posts(env).length, 1);
     assert.ok(!JSON.stringify(r).includes('private-detail'));
-    assert.equal(env.state().posted[`${MR.id}#${A.id}`], undefined);
+    assert.equal(env.state().posted[postedKey(A.id)], undefined);
   });
 
   it('reports partial failure per comment and records the successes', async () => {
@@ -78,7 +80,7 @@ describe('post_draft', () => {
     const r = await server.ok('post_draft', post({ findingIds: [A.id, B.id] }));
     assert.deepEqual(r.results.map((x) => [x.findingId, x.status]), [[A.id, 'failed'], [B.id, 'posted']]);
     assert.equal(r.summary, '1 posted, 0 skipped as duplicates, 1 failed');
-    assert.deepEqual(Object.keys(env.state().posted), [`${MR.id}#${B.id}`]);
+    assert.deepEqual(Object.keys(env.state().posted), [postedKey(B.id)]);
   });
 
   it('skips findings whose marker is already in a live discussion', async () => {
@@ -110,7 +112,7 @@ describe('post_draft', () => {
     assert.deepEqual(r.results, [{ findingId: A.id, status: 'posted', mode: 'inline' }, { findingId: B.id, status: 'failed', mode: 'inline', error: 'head_changed' }]);
     assert.equal(r.summary, '1 posted, 0 skipped as duplicates, 1 failed');
     assert.equal(posts(env).length, 1);
-    assert.deepEqual(Object.keys(env.state().posted), [`${MR.id}#${A.id}`]);
+    assert.deepEqual(Object.keys(env.state().posted), [postedKey(A.id)]);
   });
 
   it('re-reads the head again before the MR-note fallback', async () => {
@@ -152,7 +154,7 @@ describe('post_draft', () => {
 
   it('returns one result per requested id even when a post throws', async () => {
     env.setRoutes([...defaultRoutes(), postRoute({ body: 'Alpha', fail: true, err: '500' }), postRoute()]);
-    const ids = [A.id, 'invented', B.id, A.id];
+    const ids = [A.id, 'invented', B.id];
     const r = await server.ok('post_draft', post({ findingIds: ids }));
     assert.deepEqual(r.results.map((x) => x.findingId), ids);
   });
@@ -215,13 +217,39 @@ describe('post_draft', () => {
     assert.equal(env.state().drafts['draft-1'].findings[0].included, false);
   });
 
-  it('scopes duplicate detection to the merge request and ignores bare-fingerprint entries', async () => {
+  it('scopes duplicate detection to host and merge request and ignores unscoped or bare entries from schema version 1', async () => {
     const state = env.state();
-    state.posted = { [`acme/web!99#${A.id}`]: { mode: 'inline' }, [B.id]: { mode: 'inline' } };
+    state.posted = { [postedKey(A.id, 'gitlab.example.com|acme/web!99')]: { mode: 'inline' }, [postedKey(A.id, 'other.example.com|acme/web!7')]: { mode: 'inline' }, [`acme/web!7#${A.id}`]: { mode: 'inline' }, [B.id]: { mode: 'inline' } };
     fs.writeFileSync(path.join(env.configDir, 'state.json'), JSON.stringify(state));
     const r = await server.ok('post_draft', post({ findingIds: [A.id, B.id] }));
     assert.deepEqual(r.results.map((x) => x.status), ['posted', 'posted']);
-    assert.ok(env.state().posted[`${MR.id}#${A.id}`]);
+    assert.ok(env.state().posted[postedKey(A.id)]);
+  });
+
+  it('keeps posted marks per host: the same project path on another host is not a duplicate, and its own mark is', async () => {
+    const state = env.state();
+    state.posted = { [postedKey(A.id, 'other.example.com|acme/web!7')]: { mode: 'inline' } };
+    fs.writeFileSync(path.join(env.configDir, 'state.json'), JSON.stringify(state));
+    assert.deepEqual((await server.ok('post_draft', post())).results.map((x) => x.status), ['posted']);
+    assert.deepEqual(Object.keys(env.state().posted).sort(), [postedKey(A.id), postedKey(A.id, 'other.example.com|acme/web!7')].sort());
+    assert.equal(env.state().schemaVersion, 2);
+    assert.deepEqual((await server.ok('post_draft', post())).results.map((x) => x.status), ['skipped_duplicate']);
+  });
+
+  it('refuses before any write when the existing-comment scan was truncated', async () => {
+    const page = Array.from({ length: 100 }, () => ({ notes: [] }));
+    env.setRoutes([...defaultRoutes().map((x) => (x.path.includes('discussions') ? { ...x, out: page } : x)), postRoute()]);
+    const r = await server.call('post_draft', post());
+    assert.equal(r.data.code, 'scan_incomplete');
+    assert.equal(posts(env).length, 0);
+    assert.equal(env.state().posted[postedKey(A.id)], undefined);
+  });
+
+  it('rejects repeated finding ids before any write', async () => {
+    const r = await server.call('post_draft', post({ findingIds: [A.id, B.id, A.id] }));
+    assert.equal(r.data.code, 'invalid_argument');
+    assert.equal(posts(env).length, 0);
+    assert.equal(env.glabLog().length, 0);
   });
 
   it('prevents a double post across server restarts', async () => {
@@ -278,5 +306,25 @@ describe('post_draft', () => {
     const again = await server.ok('post_draft', post());
     assert.deepEqual(again.results.map((x) => x.status), ['skipped_duplicate']);
     assert.equal(fs.readFileSync(file, 'utf8'), key);
+  });
+});
+
+describe('post_draft failure reporting', () => {
+  const parsed = { host: MR.host, projectPath: MR.projectPath, iid: MR.iid };
+  const publisher = (finding, postDiscussion) => {
+    const store = { getDraft: () => ({ draftId: 'draft-1', mr: MR, headSha: HEAD, findings: [finding] }), verifyMarker: () => false, signMarker: () => 's'.repeat(32), isPosted: () => false, markPosted() {} };
+    const glab = { getAll: async () => ({ items: [], truncated: false }), postDiscussion };
+    const mrs = { lookup: async () => parsed, fetchMr: async () => ({ mr: { headSha: HEAD }, diffRefs: { base_sha: 'b', start_sha: 'c', head_sha: HEAD } }) };
+    return createPublisher({ store, glab, mrs });
+  };
+  const run = (p) => p.post({ draftId: 'draft-1', findingIds: [A.id], confirm: true, expectedHeadSha: HEAD });
+
+  it('reports the mode that was attempted when a send throws', async () => {
+    const boom = async () => { throw new Error('boom'); };
+    assert.deepEqual((await run(publisher(A, boom))).results, [{ findingId: A.id, status: 'failed', mode: 'inline', error: 'post_failed' }]);
+    assert.deepEqual((await run(publisher({ ...A, inline: false }, boom))).results, [{ findingId: A.id, status: 'failed', mode: 'mr_note', error: 'post_failed' }]);
+    let calls = 0;
+    const rejectThenBoom = async () => { if (calls++ === 0) return { ok: false, rejected: true }; throw new Error('boom'); };
+    assert.deepEqual((await run(publisher(A, rejectThenBoom))).results, [{ findingId: A.id, status: 'failed', mode: 'mr_note', error: 'post_failed' }]);
   });
 });

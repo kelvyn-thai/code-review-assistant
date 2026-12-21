@@ -49,6 +49,7 @@ export function validateFinding(raw, { files, readFile }) {
   const evidence = String(raw.evidence ?? '').trim();
   if (!file) return reject('Missing file');
   if (!issue) return reject('Missing issue text');
+  if (!recommendation) return reject('Missing recommendation');
   if (!evidence) return reject('Missing evidence');
   if (evidence.replace(/\s/g, '').length < MIN_EVIDENCE_CHARS) return reject('Evidence too short');
   const content = readFile(file);
@@ -67,7 +68,7 @@ export function validateFinding(raw, { files, readFile }) {
     recommendation,
     evidence,
     skill: squash(raw.skill),
-    comment: String(raw.comment ?? '').trim() || [issue, recommendation].filter(Boolean).join('\n\n'),
+    comment: String(raw.comment ?? '').trim() || `${issue}\n\n${recommendation}`,
     inline: true,
     duplicate: false,
     included: true,
@@ -76,28 +77,38 @@ export function validateFinding(raw, { files, readFile }) {
 }
 
 function noteParts(note) {
-  if (typeof note === 'string') return { body: note, file: null, line: null, positioned: false };
+  if (typeof note === 'string') return { body: note, file: null, line: null, positioned: false, author: '' };
   const pos = note.position ?? {};
   const file = pos.new_path ?? pos.old_path ?? note.file ?? null;
-  return { body: String(note.body ?? ''), file, line: Number.isInteger(pos.new_line) ? pos.new_line : null, positioned: Boolean(file) };
+  return { body: String(note.body ?? ''), file, line: Number.isInteger(pos.new_line) ? pos.new_line : null, positioned: Boolean(file), author: String(note.author?.username ?? '') };
 }
 
-export function isDuplicate(finding, existingNotes, { verifyMarker } = {}) {
+// 'duplicate': a validly signed marker, or a lookalike written by the signed-in GitLab user (trustedAuthor).
+// 'possible': a lookalike from anyone else. Other people can quote evidence to make a real finding vanish, so it is only flagged.
+export function duplicateStatus(finding, existingNotes, { verifyMarker, trustedAuthor = '' } = {}) {
   const fp = fingerprint(finding);
   const issueWords = words(finding.issue);
   const evidence = squash(finding.evidence).toLowerCase();
   const keySentence = squash(String(finding.issue ?? '').split(/(?<=[.!?])\s/)[0]).toLowerCase();
-  return existingNotes.some((note) => {
-    const { body, file, line, positioned } = noteParts(note);
-    if (verifyMarker && verifiedFingerprints(body, verifyMarker).includes(fp)) return true;
+  let possible = false;
+  for (const note of existingNotes) {
+    const { body, file, line, positioned, author } = noteParts(note);
+    if (verifyMarker && verifiedFingerprints(body, verifyMarker).includes(fp)) return 'duplicate';
     const flat = squash(body).toLowerCase();
     const quotesEvidence = evidence.length >= MIN_EVIDENCE_CHARS && flat.includes(evidence);
     const quotesKeySentence = keySentence.length >= MIN_KEY_SENTENCE && flat.includes(keySentence);
-    if (!positioned) return quotesEvidence || quotesKeySentence;
-    if (file !== finding.file) return false;
-    if (quotesEvidence) return true;
-    if (line == null || Math.abs(line - finding.line) > NEAR_LINES || !issueWords.size) return false;
-    const bodyWords = words(body);
-    return [...issueWords].filter((w) => bodyWords.has(w)).length / issueWords.size >= OVERLAP_THRESHOLD;
-  });
+    let similar;
+    if (!positioned) similar = quotesEvidence || quotesKeySentence;
+    else if (file !== finding.file) similar = false;
+    else if (quotesEvidence) similar = true;
+    else if (line == null || Math.abs(line - finding.line) > NEAR_LINES || !issueWords.size) similar = false;
+    else {
+      const bodyWords = words(body);
+      similar = [...issueWords].filter((w) => bodyWords.has(w)).length / issueWords.size >= OVERLAP_THRESHOLD;
+    }
+    if (!similar) continue;
+    if (trustedAuthor && author === trustedAuthor) return 'duplicate';
+    possible = true;
+  }
+  return possible ? 'possible' : 'none';
 }

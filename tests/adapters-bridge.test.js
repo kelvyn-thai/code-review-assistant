@@ -28,6 +28,13 @@ test('every bridge call targets host:cra-bridge with the contract argument names
   assert.deepEqual(calls[3][2], { mrId: 'm1', profile: 'frontend', skills: ['s'] });
 });
 
+test('reviewStart sends skills only when there is at least one', async () => {
+  const { calls, bridge } = recorder();
+  await bridge.reviewStart('m1', 'frontend', []);
+  await bridge.reviewStart('m1', undefined, undefined);
+  assert.deepEqual(calls.map((c) => c[2]), [{ mrId: 'm1', profile: 'frontend' }, { mrId: 'm1' }]);
+});
+
 test('server_not_connected means the bridge is offline; other codes do not', () => {
   assert.equal(isBridgeOffline(new ToolError('server_not_connected', 'x')), true);
   assert.equal(isBridgeOffline(new ToolError('head_changed', 'x')), false);
@@ -37,17 +44,17 @@ test('server_not_connected means the bridge is offline; other codes do not', () 
 const fakeClock = () => { let t = 0; return { now: () => t, sleep: async (ms) => { t += ms; } }; };
 
 test('pollReview reports stages, then returns the result', async () => {
-  const seq = [{ state: 'running', stage: 'fetching' }, { state: 'running', stage: 'reviewing' }, { state: 'done', result: { draftId: 'd' } }];
+  const seq = [{ state: 'running', stage: 'diff' }, { state: 'running', stage: 'review' }, { state: 'done', result: { draftId: 'd' } }];
   const stages = [];
   const clock = fakeClock();
   const result = await pollReview({ reviewStatus: async () => seq.shift() }, 'j', { onStage: (s) => stages.push(s), ...clock });
   assert.deepEqual(result, { draftId: 'd' });
-  assert.deepEqual(stages, ['fetching', 'reviewing']);
+  assert.deepEqual(stages, ['diff', 'review']);
   assert.equal(clock.now(), 4000);
 });
 
 test('pollReview turns an error state into a typed error', async () => {
-  await assert.rejects(pollReview({ reviewStatus: async () => ({ state: 'error', error: { code: 'review_failed', message: 'boom' } }) }, 'j', fakeClock()), (e) => e.code === 'review_failed' && e.message === 'boom');
+  await assert.rejects(pollReview({ reviewStatus: async () => ({ state: 'error', error: { code: 'claude_failed', message: 'boom' } }) }, 'j', fakeClock()), (e) => e.code === 'claude_failed' && e.message === 'boom');
 });
 
 test('pollReview gives up after 12 minutes of running', async () => {

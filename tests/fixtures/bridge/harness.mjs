@@ -46,6 +46,7 @@ export const defaultRoutes = () => [
   { path: `^${MR_API}$`, out: gitlabMr() },
   { path: `^${MR_API}/diffs\\?`, out: DIFFS },
   { path: `^${MR_API}/discussions\\?`, out: [] },
+  { path: '^user$', out: { username: 'tester' } },
   { path: `repository/files/${encodeURIComponent(HOOK_PATH)}/raw`, out: HOOK_CONTENT },
   { path: `repository/files/${encodeURIComponent(CART_PATH)}/raw`, out: CART_CONTENT },
 ];
@@ -93,7 +94,7 @@ export function makeEnv({ config = { gitlabHost: HOST }, skills = true } = {}) {
   return env;
 }
 
-const GET_PATHS = new RegExp(`^projects/acme%2Fweb/(merge_requests/\\d+(/(diffs|discussions)\\?per_page=100&page=\\d+)?|repository/files/[^/]+/raw\\?ref=[0-9a-f]{40})$`);
+const GET_PATHS = new RegExp(`^user$|^projects/acme%2Fweb/(merge_requests/\\d+(/(diffs|discussions)\\?per_page=100&page=\\d+)?|repository/files/[^/]+/raw\\?ref=[0-9a-f]{40})$`);
 const POST_PATH = /^projects\/acme%2Fweb\/merge_requests\/\d+\/discussions$/;
 
 export function assertSafeGlabArgv(argv) {

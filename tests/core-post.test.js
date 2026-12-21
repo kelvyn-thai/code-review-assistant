@@ -83,13 +83,34 @@ test('mentions are neutralized outside code spans only', () => {
   assert.equal(neutralizeQuickActions('mail user@host'), 'mail user&#64;host');
 });
 
-test('code fences keep comment-looking lines, lines outside them are still neutralized', () => {
+test('quick-action lines are neutralized everywhere, including inside fences, which is cosmetic', () => {
   const text = 'Use this:\n```js\n/* c */\n// TODO\n```\n/approve\n~~~\n/* d */\n~~~';
-  assert.equal(neutralizeQuickActions(text), 'Use this:\n```js\n/* c */\n// TODO\n```\n&#47;approve\n~~~\n/* d */\n~~~');
-});
-
-test('an unclosed or mismatched fence protects nothing', () => {
+  assert.equal(neutralizeQuickActions(text), 'Use this:\n```js\n&#47;* c */\n&#47;/ TODO\n```\n&#47;approve\n~~~\n&#47;* d */\n~~~');
   assert.equal(neutralizeQuickActions('```\n/approve'), '```\n&#47;approve');
   assert.equal(neutralizeQuickActions('```\n/approve\n~~~'), '```\n&#47;approve\n~~~');
-  assert.equal(neutralizeQuickActions('````\n/a\n```\n/merge'), '````\n&#47;a\n```\n&#47;merge');
+});
+
+test('fences nested in lists or blockquote-like indentation cannot hide a quick action', () => {
+  const nested = [
+    '- item\n  ```\n  /approve\n  ```',
+    '1. step\n    ```\n    /merge\n    ```\n',
+    '* a\n\n      ```\n/close\n      ```',
+    '- x\n  ~~~\n  /rebase\n  ~~~',
+    '    ```\n/approve\n    ```',
+    '```\n```\n/approve',
+  ];
+  for (const text of nested) {
+    for (const line of neutralizeQuickActions(text).split('\n')) assert.doesNotMatch(line, /^[\s\p{Z}\p{Cf}\p{Cc}\p{Mn}]*\//u, JSON.stringify(text));
+  }
+  assert.equal(neutralizeQuickActions('- item\n  ```\n  /approve\n  ```'), '- item\n  ```\n  &#47;approve\n  ```');
+});
+
+test('mentions stay literal inside closed fences of either kind and inside indented code, not in lists or open fences', () => {
+  assert.equal(neutralizeQuickActions('```\n@alice\n```'), '```\n@alice\n```');
+  assert.equal(neutralizeQuickActions('~~~ts\nconst a = "@scope/pkg";\n~~~'), '~~~ts\nconst a = "@scope/pkg";\n~~~');
+  assert.equal(neutralizeQuickActions('Text\n\n    @Input() name\n\nping @bob'), 'Text\n\n    @Input() name\n\nping &#64;bob');
+  assert.equal(neutralizeQuickActions('- item\n\n    @carol continues the item'), '- item\n\n    &#64;carol continues the item');
+  assert.equal(neutralizeQuickActions('```\n@alice'), '```\n&#64;alice');
+  assert.equal(neutralizeQuickActions('see `@a` and @b'), 'see `@a` and &#64;b');
+  assert.equal(neutralizeQuickActions('x\n    @notcode'), 'x\n    &#64;notcode');
 });

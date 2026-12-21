@@ -21,3 +21,10 @@ describe('glab.get path validation', () => {
     }
   });
 });
+
+describe('glab.currentUser', () => {
+  it('uses its own fixed path and returns an empty name when glab fails', async () => {
+    assert.equal(await glab.currentUser('gitlab.example.com'), '');
+    assert.equal(await code('user'), 'internal');
+  });
+});

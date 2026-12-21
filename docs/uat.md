@@ -33,6 +33,10 @@ Mark each as PASS, FAIL or NOT RUN. Record the Claude app version and the date.
 | 15 | Before Run review, read the line under the button, then open Settings | "Reviewing as <your org> (<sign-in>)" matches the account you intend to use; signed out shows a warning and Run review reports "Claude is not signed in" |
 | 16 | In a review that was humanized, press Restore original on one comment | The text the review wrote returns and the button goes away |
 | 17 | Paste a note containing `<!-- cra:fp=...` copied from another note into the throwaway merge request, then review | The finding is not suppressed by the pasted marker; a comment this tool posted earlier is still skipped |
+| 18 | Add a note from a different user that quotes a changed line, then review | The finding is kept and shows "Someone may already have commented on this"; a quote by the signed-in `glab` user hides it |
+| 19 | Keep a `review-codes-*` skill only in `~/.agents/skills` and add it under Extra review skills in Settings | It runs on the next review (it is copied into the run) |
+| 20 | Change the GitLab host in Settings and save | The merge request list, drafts and plans are cleared with a message |
+| 21 | Check two merge requests where one is docs-only, then Review checked | The docs-only one is listed as skipped and the other is still reviewed |
 
 ## Report
 

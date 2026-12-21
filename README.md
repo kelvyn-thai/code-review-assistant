@@ -21,7 +21,7 @@ A Claude Artifact page is the interface. A small local bridge runs on your machi
 - Node 20 or newer
 - `glab` (the GitLab CLI) signed in to your GitLab host (`glab auth login`)
 - Claude Code (`claude`) signed in to the Claude account you are allowed to use for the code you review
-- The `review-codes-*` skills you want to use, plus `humanizer` and `caveman` for comment polishing (all optional; missing ones are reported). Skills must be in your Claude skills folder (`~/.claude/skills`, or `$CLAUDE_CONFIG_DIR/skills`, symlinks are fine): the headless run cannot load skills that only exist elsewhere such as `~/.agents/skills`, so the bridge does not list them
+- The `review-codes-*` skills you want to use, plus `humanizer` and `caveman` for comment polishing (all optional; missing ones are reported). The bridge finds them in `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`), `~/.agents/skills` and `~/.codex/skills` (the first folder wins on a name clash; symlinks are fine) and copies only the skills a run needs into that run's own folder
 - A Claude plan that supports Artifacts, the Slack connector and local MCP servers in the Claude desktop app
 
 ## Install
@@ -39,10 +39,10 @@ Configuration is yours alone: the bridge keeps it in `~/.config/code-review-assi
 - The page never holds credentials. GitLab sign-in stays in `glab`.
 - The bridge exposes a fixed set of tools. It has no shell tool and no approve or merge code path.
 - Merge request text and code are treated as untrusted input. The risk that they steer the review model is **mitigated, not eliminated**: they are fenced in a per-run random tag, project settings, hooks and instruction files from the merge request are never loaded, tool use is limited, and every finding must be anchored to an added line with matching evidence. Model output is still untrusted. Every comment is shown to you and posts only after you confirm.
-- The review model gets a stripped environment and read access to a temporary folder only. It runs with `--setting-sources user` and `disableAllHooks`, so your own skills load but no hook runs and nothing from the merge request is read as configuration.
+- The review model gets a stripped environment and read access to a temporary folder only. It runs in an empty, bridge-owned folder that holds a copy of only the skills selected for that run, with `--setting-sources project` and `disableAllHooks`. Your own permission rules, hooks and other skills are not loaded, and nothing from the merge request is read as configuration. `Read` is limited to the fetched changed files, so a steered model cannot read `~/.aws`, `~/.npmrc` or other repositories. Claude's built-in bundled skills (for example `simplify`) are still installed in every run; invoking one fails the job as `unexpected_skill`.
 - The review runs under the Claude account the bridge sees. The page shows "Reviewing as <org> (<sign-in>)" before **Run review** and in Settings, and the bridge refuses to start (`claude_not_signed_in`) when Claude is signed out. There is no per-profile allowlist: you are responsible for using an account your organization authorizes for that code.
 - `confirm: true` on `post_draft` is a tool parameter, not proof of a human click. The human gate is the page's confirmation dialog, and approving bridge tool calls is up to the host app (Claude Desktop).
-- Posted comments carry a signed marker (HMAC with a key stored only in your config folder), so other people's notes cannot fake "already posted" and suppress a finding. Comments, including copied ones, have GitLab quick actions neutralised.
+- Posted comments carry a signed marker (HMAC with a key stored only in your config folder), so other people's notes cannot fake "already posted" and suppress a finding. A note that only looks similar (quotes the evidence, or sits near the line and shares the wording) hides a finding only when the signed-in `glab` user wrote it; otherwise the finding stays and is flagged "Someone may already have commented on this". Comments, including copied ones, have GitLab quick actions neutralised.
 - Per-merge-request locking is in-process only: two bridge processes sharing one config folder are not coordinated.
 - GitLab has no conditional write, so a push that lands between the head re-check and the POST can still get one comment anchored to the old head. The re-check narrows that window and cannot close it. If the head changes after posting, re-run the review.
 
@@ -56,7 +56,7 @@ Configuration is yours alone: the bridge keeps it in `~/.config/code-review-assi
 
 Version 0.1.0. Verified with automated tests and a fake-runtime demo in a real browser. The tests build the `claude` command line and prompt and run them against a fake `claude`; they do not prove that a real model resists prompt injection.
 
-OBSERVED once on 2026-12-21 (manual run, not part of CI): the real `claude` CLI and a fake `glab` with synthetic data. A planted `CLAUDE.md` and `.claude/settings.json` in the merge request were skipped and never written to disk, a hook canary file was not created, a planted instruction in the description was not followed, the finding was anchored to the right added line, and skill resolution works with `--setting-sources user` plus `disableAllHooks` (an earlier `project`-only setting could not see user-level skills; that is fixed). No real merge request was reviewed or posted to. The live Artifact path (`host:cra-bridge`, the Slack tool shapes) still needs a person to run [docs/uat.md](docs/uat.md); until then it is unverified.
+OBSERVED once on 2026-12-21 (manual run, not part of CI): the real `claude` CLI and a fake `glab` with synthetic data. A planted `CLAUDE.md` and `.claude/settings.json` in the merge request were skipped and never written to disk, a hook canary file was not created, a planted instruction in the description was not followed, and the finding was anchored to the right added line. Probes with the real CLI (synthetic content) showed that, with `--setting-sources project` in an empty folder, a skill copied to `.claude/skills/<name>` loads (including one that lives only in `~/.agents/skills`), a user skill that was not copied is "Unknown skill", `Read` of a file outside the repository folder is refused, and a project hook does not run under `disableAllHooks`. In the smoke the humanize run loaded `humanizer` and `caveman`, but the rewrite was discarded because it changed backticked identifiers, so the original comment was kept No real merge request was reviewed or posted to. The live Artifact path (`host:cra-bridge`, the Slack tool shapes) still needs a person to run [docs/uat.md](docs/uat.md); until then it is unverified.
 
 A push to this repository does not change a published Artifact. Update the Artifact in place with the files from `dist/`.
 
@@ -66,8 +66,11 @@ A push to this repository does not change a published Artifact. Update the Artif
 - "Last N days" means calendar days counted from the start of the local day, not 24-hour windows.
 - Only the changed files are fetched for context. Imports, callers and types around the change are not read.
 - Findings must sit on changed lines. Merge-request-level findings about deleted or context lines are not supported, and comments about deleted code or missing files are not produced in v0.1.0.
-- A failed comment is reported, never retried automatically. Reviews of one merge request at a time; a batch runs its checked merge requests in sequence and stops at the first error.
-- Comments are posted as discussions on the merge request. GitLab quick actions in comment text (lines starting with `/`) are neutralised before posting.
+- A failed comment is reported, never retried automatically. Reviews of one merge request at a time; a batch runs its checked merge requests in sequence, skips (and lists) any with no applicable review skill, and stops at the first error.
+- Comments are posted as discussions on the merge request. GitLab quick actions in comment text (every line starting with `/`) are neutralised before posting, including inside fenced code, where the line then shows a literal `&#47;`. `@` mentions are neutralised outside code.
+- Skills are chosen by a fixed table of applicability rules in the profile plus the extra skills you tick in Settings. A new `review-codes-*` skill is discovered and listed in Settings but never runs on its own: it needs an applicability rule in `src/core/skills.js`, or tick it under Extra review skills to run it on every review.
+- Posting stops with `scan_incomplete` when a merge request has more existing discussions than the duplicate check can read; copy the comments and post them by hand.
+- Changing the GitLab host in Settings clears the merge request list, drafts and plans.
 
 Not affiliated with or endorsed by Anthropic, Slack or GitLab. Product names belong to their owners.
 

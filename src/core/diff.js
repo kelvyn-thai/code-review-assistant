@@ -101,9 +101,25 @@ const normalize = (s) => s.replace(/\s+/g, ' ').trim();
 
 export const AMBIGUOUS = -2;
 
+const WORD_CHAR = /[A-Za-z0-9_$]/;
+const COMMENT_ONLY = /^(\/\/|\/\*|\*(\s|\/|$)|<!--)/;
+
+// Evidence must not begin or end inside a longer identifier, so "return user" does not match "return userWithoutAuth".
+function containsAtBoundary(line, wanted) {
+  for (let at = line.indexOf(wanted); at !== -1; at = line.indexOf(wanted, at + 1)) {
+    const before = line[at - 1];
+    const after = line[at + wanted.length];
+    if (WORD_CHAR.test(wanted[0]) && before && WORD_CHAR.test(before)) continue;
+    if (WORD_CHAR.test(wanted.at(-1)) && after && WORD_CHAR.test(after)) continue;
+    return true;
+  }
+  return false;
+}
+
 export function findEvidenceLine(fileText, evidence, accept = () => true, nearLine = Number.NaN) {
   const wanted = String(evidence ?? '').split('\n').map(normalize).filter(Boolean);
   if (!wanted.length) return -1;
+  const quotesComment = COMMENT_ONLY.test(wanted[0]);
   const lines = String(fileText ?? '')
     .split('\n')
     .map((text, i) => ({ text: normalize(text), number: i + 1 }))
@@ -111,7 +127,10 @@ export function findEvidenceLine(fileText, evidence, accept = () => true, nearLi
   const spans = [];
   for (let i = 0; i + wanted.length <= lines.length; i++) {
     const start = lines[i].number;
-    if (wanted.every((w, k) => lines[i + k].text.includes(w)) && accept(start)) spans.push({ start, end: lines[i + wanted.length - 1].number });
+    const window = lines.slice(i, i + wanted.length);
+    if (!wanted.every((w, k) => containsAtBoundary(window[k].text, w))) continue;
+    if (!quotesComment && window.some((l) => COMMENT_ONLY.test(l.text))) continue;
+    if (accept(start)) spans.push({ start, end: window.at(-1).number });
   }
   if (spans.length <= 1) return spans.length ? spans[0].start : -1;
   return spans.find((s) => nearLine >= s.start && nearLine <= s.end)?.start ?? AMBIGUOUS;

@@ -65,7 +65,7 @@ test('errors map to distinct kinds with plain messages', () => {
   assert.equal(S.describeError({ code: 'server_not_connected' }).kind, 'bridge_offline');
   assert.equal(S.describeError({ code: 'head_changed' }).kind, 'head_changed');
   assert.equal(S.describeError({ code: 'busy' }).kind, 'busy');
-  const other = S.describeError({ code: 'review_failed', message: 'boom' });
+  const other = S.describeError({ code: 'claude_failed', message: 'boom' });
   assert.deepEqual([other.kind, other.message], ['review_error', 'boom']);
 });
 
@@ -108,12 +108,12 @@ test('comments are validated before posting: blank, whitespace-only and over 400
 });
 
 test('post and save failures keep the draft and are not review errors; head change and offline keep their kind', () => {
-  const save = S.describePostError({ code: 'upstream_error', message: 'boom' }, 'save');
+  const save = S.describePostError({ code: 'glab_failed', message: 'boom' }, 'save');
   assert.equal(save.kind, 'post_error');
   assert.match(save.message, /Nothing was posted/);
   assert.equal(save.detail, 'boom');
-  assert.match(S.describePostError({ code: 'upstream_error' }, 'post').message, /may or may not/);
-  for (const code of ['glab_failed', 'busy', 'confirm_required', 'unknown_draft', 'state_corrupt']) {
+  assert.match(S.describePostError({ code: 'internal' }, 'post').message, /may or may not/);
+  for (const code of ['glab_failed', 'scan_incomplete', 'busy', 'confirm_required', 'unknown_draft', 'state_corrupt']) {
     const e = S.describePostError({ code }, 'post');
     assert.match(e.message, /Nothing was posted/, code);
     assert.doesNotMatch(e.message, /may or may not/, code);
@@ -184,4 +184,20 @@ test('copied comments cannot run GitLab quick actions when pasted', () => {
   assert.doesNotMatch(text, /^\s*\//m);
   assert.doesNotMatch(text, /@alice/);
   assert.match(text, /&#47;approve/);
+});
+
+test('a truncated duplicate scan has its own copy and counts as nothing posted', () => {
+  assert.match(S.describeError({ code: 'scan_incomplete' }).message, /post them manually/);
+  assert.match(S.describePostError({ code: 'scan_incomplete' }, 'post').message, /Nothing was posted/);
+});
+
+test('ignored links are reported in singular and plural, and not at all when zero', () => {
+  assert.equal(S.ignoredLinksNote(0), '');
+  assert.equal(S.ignoredLinksNote(1), ' 1 link ignored (not merge requests).');
+  assert.equal(S.ignoredLinksNote(3), ' 3 links ignored (not merge requests).');
+});
+
+test('dead helpers are gone', () => {
+  assert.equal('sameHead' in S, false);
+  assert.equal('splitUrls' in S, false);
 });

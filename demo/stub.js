@@ -1,5 +1,5 @@
 // Demo runtime: fakes window.claude with SYNTHETIC data so the page runs in a plain browser.
-// Scenarios via URL hash or query: #offline, #slack-missing, #slack-unverified, #head-changed, #partial-failure, #review-error, #post-error.
+// Scenarios via URL hash or query: #docs-only, #offline, #slack-missing, #slack-unverified, #head-changed, #partial-failure, #review-error, #post-error.
 // Never talks to a connector, to GitLab or to Claude.
 (() => {
   const scenario = (location.hash.slice(1) || new URLSearchParams(location.search).get('scenario') || '').toLowerCase();
@@ -37,7 +37,7 @@
 
   const findings = () => [
     { id: 'f1', severity: 'Major', file: 'src/config.ts', line: 28, inline: true, included: true, skill: 'review-codes-code-quality', issue: 'The tooling folder is still picked up by test discovery.', recommendation: 'Exclude it in the test config.', evidence: "include: ['**/*.test.ts', 'tools/**']", comment: 'This glob still matches `tools/`, so tooling scripts run as tests. Drop `tools/**` from `include` or add it to `exclude`.' },
-    { id: 'f2', severity: 'Minor', file: 'src/hooks/useItems.ts', line: 42, inline: true, included: true, skill: 'review-codes-frontend-engineering', issue: 'Effect derives state.', recommendation: 'Compute during render.', evidence: 'useEffect(() => setVisible(items.filter(isVisible)), [items])', comment: 'This effect only derives `visible` from `items`. Compute it during render, or use `useMemo`, so the list does not render twice.' },
+    { id: 'f2', severity: 'Minor', file: 'src/hooks/useItems.ts', line: 42, inline: true, included: true, skill: 'review-codes-frontend-engineering', issue: 'Effect derives state.', recommendation: 'Compute during render.', evidence: 'useEffect(() => setVisible(items.filter(isVisible)), [items])', comment: 'This effect only derives `visible` from `items`. Compute it during render, or use `useMemo`, so the list does not render twice.', originalComment: 'Effect derives state from props. This causes an extra render. Compute `visible` from `items` during render instead, or use `useMemo`.' },
     { id: 'f3', severity: 'Suggestion', file: '', line: 0, inline: false, included: false, skill: 'review-codes-code-quality', issue: 'Name the constant.', recommendation: 'Extract it.', evidence: 'const LIMIT = 50 // repeated in three files', comment: 'Consider one shared `PAGE_LIMIT` constant. The value 50 appears in three files.' },
   ];
 
@@ -62,21 +62,21 @@
       return ok({ mrs, errors });
     },
     discover_skills: () => ok({ review: [{ name: 'review-codes-code-quality', description: 'Quality review' }, { name: 'review-codes-security', description: 'Security review' }], humanize: [{ name: 'humanizer' }], missing: [] }),
-    plan_review: ({ mrId }) => ok({ mr: {}, files: [{ path: 'src/config.ts', added: 3, deleted: 1, status: 'modified' }], selected: [{ skill: 'review-codes-code-quality', reason: 'Always included' }, { skill: 'review-codes-frontend-engineering', reason: 'TypeScript and React files changed' }], skipped: [{ skill: 'review-codes-security', reason: 'No auth or input handling changes' }] }),
+    plan_review: ({ mrId }) => scenario === 'docs-only' && mrId === 'acme/dashboard!1537' ? ok({ mr: {}, files: [{ path: 'README.md', added: 2, deleted: 0, status: 'modified' }], selected: [], skipped: [{ skill: 'all review skills', reason: 'no source files changed' }] }) : ok({ mr: {}, files: [{ path: 'src/config.ts', added: 3, deleted: 1, status: 'modified' }], selected: [{ skill: 'review-codes-code-quality', reason: 'Always included' }, { skill: 'review-codes-frontend-engineering', reason: 'TypeScript and React files changed' }], skipped: [{ skill: 'review-codes-security', reason: 'No auth or input handling changes' }] }),
     review_start: () => { polls = 0; return ok({ jobId: 'job-1' }); },
     review_status: () => {
       polls += 1;
-      if (scenario === 'review-error') return ok({ state: 'error', stage: 'running_skills', error: { code: 'review_failed', message: 'The review run ended without a result.' } });
-      if (polls < 3) return ok({ state: 'running', stage: ['fetching_diff', 'running_skills', 'humanizing'][polls - 1] });
+      if (scenario === 'review-error') return ok({ state: 'error', stage: 'review', error: { code: 'claude_failed', message: 'The review model run failed' } });
+      if (polls < 3) return ok({ state: 'running', stage: ['diff', 'review', 'humanize'][polls - 1] });
       return ok({ state: 'done', stage: 'done', result: { draftId: 'draft-1', headSha, findings: findings(), dropped: [{ reason: 'unrelated to the diff', count: 1 }], duplicatesSkipped: 1, skillsRun: ['review-codes-code-quality'], limitations: [] } });
     },
     save_draft: ({ draftId, edits }) => ok({ draftId, included: edits.filter((e) => e.included).length }),
     post_draft: ({ findingIds }) => {
       postCalls += 1;
-      if (scenario === 'post-error' && postCalls === 1) return fail('upstream_error', 'GitLab returned 502');
+      if (scenario === 'post-error' && postCalls === 1) return fail('internal', 'Unexpected bridge error');
       if (scenario === 'head-changed' && postCalls === 1) { headSha = 'e4f5a6b'; return fail('head_changed', 'The merge request head changed.'); }
       const results = findingIds.map((id, i) => {
-        if (scenario === 'partial-failure' && postCalls === 1) return i === 0 ? { findingId: id, status: 'posted', mode: 'inline' } : i === 1 ? { findingId: id, status: 'failed', mode: 'inline', error: 'GitLab rejected the line position' } : { findingId: id, status: 'skipped_duplicate', mode: 'mr_note' };
+        if (scenario === 'partial-failure' && postCalls === 1) return i === 0 ? { findingId: id, status: 'posted', mode: 'inline' } : i === 1 ? { findingId: id, status: 'failed', mode: 'inline', error: 'post_failed' } : { findingId: id, status: 'skipped_duplicate', mode: 'mr_note' };
         return { findingId: id, status: 'posted', mode: id === 'f3' ? 'mr_note' : 'inline' };
       });
       return ok({ results, summary: `${results.length} processed` });

@@ -6,7 +6,7 @@ import {
   fingerprint,
   fingerprintMarker,
   extractMarkers,
-  isDuplicate,
+  duplicateStatus,
   verifiedFingerprints,
 } from '../src/core/findings.js';
 import { parseUnifiedDiff } from '../src/core/diff.js';
@@ -129,6 +129,10 @@ test('fingerprint is 16 hex characters and does not collide on many similar inpu
   assert.ok(halves.size > 99_000);
 });
 
+const ME = 'me';
+const byMe = (n) => (typeof n === 'string' ? { body: n, author: { username: ME } } : { ...n, author: { username: ME } });
+const isDuplicate = (f, notes, o) => duplicateStatus(f, notes.map(byMe), { trustedAuthor: ME, ...o }) === 'duplicate';
+
 const SIG = 'c'.repeat(32);
 const verify = (fp, sig) => sig === SIG;
 
@@ -181,6 +185,30 @@ test('isDuplicate matches general notes only on the evidence text or the key sen
   assert.equal(isDuplicate(dup, ['Missing null check on the user object before reading name.']), true);
   assert.equal(isDuplicate(dup, [{ body: 'Missing null check on the user object before reading name. Please fix' }]), true);
   assert.equal(isDuplicate({ ...dup, evidence: 'x', issue: 'Short.' }, ['x Short.']), false);
+});
+
+test('lookalike notes by other people only mark a finding as possibly commented', () => {
+  const quoted = 'Careful: `const n = user.name.trim();` can throw';
+  const status = (notes, o = { trustedAuthor: ME }) => duplicateStatus(dup, notes, o);
+  assert.equal(status([{ body: quoted, author: { username: ME } }]), 'duplicate');
+  assert.equal(status([{ body: quoted, author: { username: 'someone-else' } }]), 'possible');
+  assert.equal(status([{ body: quoted }]), 'possible');
+  assert.equal(status([quoted]), 'possible');
+  assert.equal(status([{ body: quoted, author: { username: ME } }], {}), 'possible');
+  assert.equal(status([{ body: quoted, author: {} }], { trustedAuthor: '' }), 'possible');
+  assert.equal(status([{ body: 'unrelated', author: { username: 'x' } }]), 'none');
+  assert.equal(status([{ body: similar, position: { new_path: 'a.ts', new_line: 11 }, author: { username: 'x' } }]), 'possible');
+  assert.equal(status([{ body: quoted, author: { username: 'x' } }, { body: quoted, author: { username: ME } }]), 'duplicate');
+  const fp = fingerprint(dup);
+  assert.equal(status([{ body: `x\n${fingerprintMarker(fp, SIG)}`, author: { username: 'x' } }], { trustedAuthor: ME, verifyMarker: verify }), 'duplicate');
+});
+
+test('validateFinding rejects an empty recommendation', () => {
+  for (const recommendation of ['', '   ', undefined]) {
+    const r = validateFinding({ ...raw, recommendation }, { files, readFile });
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /recommendation/i);
+  }
 });
 
 test('fingerprint separates same file and issue with different evidence, not different lines', () => {

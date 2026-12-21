@@ -65,6 +65,21 @@ export function createGlab({ bin = process.env.CRA_GLAB_BIN || 'glab', getHost }
     return { items, truncated: true };
   }
 
+  // Fixed path: the signed-in user's name decides whose notes may suppress a finding as a duplicate.
+  const users = new Map();
+  async function currentUser(host) {
+    if (!users.has(host)) {
+      const r = await runProcess(bin, ['api', ...hostArgs(host), 'user']);
+      let name = '';
+      try {
+        name = r.code === 0 ? String(JSON.parse(r.stdout).username ?? '') : '';
+      } catch {}
+      if (!name) return '';
+      users.set(host, name);
+    }
+    return users.get(host);
+  }
+
   // The only write call the bridge can make.
   async function postDiscussion({ host, projectPath, iid, payload }) {
     const dir = mkdtempSync(path.join(tmpdir(), 'cra-post-'));
@@ -90,5 +105,5 @@ export function createGlab({ bin = process.env.CRA_GLAB_BIN || 'glab', getHost }
     return r.code === 0;
   }
 
-  return { resolveHost, signedInHosts, get, getAll, postDiscussion, authenticated };
+  return { resolveHost, signedInHosts, get, getAll, currentUser, postDiscussion, authenticated };
 }

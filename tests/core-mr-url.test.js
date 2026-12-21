@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseMrUrl, extractMrUrls, dedupeMrs } from '../src/core/mr-url.js';
+import { parseMrUrl, extractMrUrls, countOtherLinks, dedupeMrs } from '../src/core/mr-url.js';
 
 const base = 'https://gitlab.example.com/acme/web/-/merge_requests/42';
 
@@ -100,4 +100,12 @@ test('dedupeMrs keys on host as well as id', () => {
   const a = { id: 'acme/web!7', host: 'gitlab.other.example.com' };
   const b = { id: 'acme/web!7', host: 'gitlab.example.com' };
   assert.deepEqual(dedupeMrs([a, b, { ...a }]), [a, b]);
+});
+
+test('countOtherLinks counts links that are not merge requests', () => {
+  const blob = 'https://gitlab.example.com/acme/web/-/blob/main/src/a.ts';
+  assert.equal(countOtherLinks(`${base} ${blob} https://example.com/docs.`), 2);
+  assert.equal(countOtherLinks(`${base} ${base}`), 0);
+  assert.equal(countOtherLinks('no links'), 0);
+  assert.equal(countOtherLinks(null), 0);
 });

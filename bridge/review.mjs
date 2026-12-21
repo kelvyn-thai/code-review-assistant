@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { isDuplicate, validateFinding } from '../src/core/findings.js';
+import { duplicateStatus, validateFinding } from '../src/core/findings.js';
 import { neutralizeQuickActions } from '../src/core/post.js';
 import { PROFILES, selectSkills } from '../src/core/skills.js';
 import { MAX_PAGES, mrPath, projectApi } from './glab.mjs';
@@ -24,7 +24,7 @@ const FINDINGS_SCHEMA = {
   properties: { findings: { type: 'array', items: { type: 'object', additionalProperties: false,
     required: ['severity', 'file', 'line', 'issue', 'recommendation', 'evidence'],
     properties: { severity: { enum: ['Critical', 'Major', 'Minor', 'Suggestion'] }, file: { type: 'string' }, line: { type: 'integer' },
-      issue: { type: 'string' }, recommendation: { type: 'string' }, evidence: { type: 'string' } } } } },
+      issue: { type: 'string' }, recommendation: { type: 'string', minLength: 1 }, evidence: { type: 'string' } } } } },
 };
 const HUMANIZE_SKILLS = ['humanizer', 'caveman'];
 const MAX_NEST = 20;
@@ -132,7 +132,10 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
 
       const available = discover();
       const plan = selectSkills({ files: diff.files, available: available.review, profile, excluded: config.excludedSkills, extra: config.extraSkills, diffText: diff.text });
-      const skills = only || plan.selected.map((s) => s.skill);
+      const planned = plan.selected.map((s) => s.skill);
+      const skills = only ? only.filter((s) => planned.includes(s)) : planned;
+      const notPlanned = only ? only.filter((s) => !planned.includes(s)) : [];
+      if (notPlanned.length) limitations.push(`Skipped ${notPlanned.join(', ')}: not applicable to the current diff.`);
       if (!skills.length) throw new BridgeError('no_skills', 'No installed review skills apply to this change');
 
       job.stage = 'review';
@@ -140,7 +143,7 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
       const skillsRun = [];
       for (const skill of skills) {
         try {
-          const run = await claude.run({ prompt: reviewPrompt(tag, skill, description, diff.text, repoDir), schema: FINDINGS_SCHEMA, tools: ['Skill', 'Read', 'Grep', 'Glob'], repoDir, runDir, budgetUsd: config.reviewBudgetUsd, timeoutMs: left() });
+          const run = await claude.run({ prompt: reviewPrompt(tag, skill, description, diff.text, repoDir), schema: FINDINGS_SCHEMA, tools: ['Skill', 'Read', 'Grep', 'Glob'], skills: [skill], repoDir, runDir, budgetUsd: config.reviewBudgetUsd, timeoutMs: left() });
           checkSkills(run.skills, skills);
           const invoked = run.skills.includes(skill);
           if (invoked) skillsRun.push(skill);
@@ -165,10 +168,12 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
       const dropped = new Map();
       const drop = (reason) => dropped.set(reason, (dropped.get(reason) || 0) + 1);
       let notes = [];
+      let trustedAuthor = '';
       try {
         const { items, truncated } = await glab.getAll(`${mrPath(parsed)}/discussions`, { host: parsed.host });
         if (truncated) limitations.push(`existing comments truncated at ${MAX_PAGES} pages, duplicates may be missed`);
         notes = items.flatMap((d) => d.notes || []).filter((n) => !n.system);
+        trustedAuthor = await glab.currentUser(parsed.host).catch(() => '');
       } catch {
         limitations.push('Existing discussions could not be read, so duplicate detection is incomplete.');
       }
@@ -180,14 +185,20 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
           drop(v.reason.replace(/:.*$/, ''));
           continue;
         }
-        if (findings.some((f) => f.id === v.finding.id)) drop('Duplicate within this review');
-        else if (isDuplicate(v.finding, notes, { verifyMarker: (fp, mac) => store.verifyMarker(scope, fp, mac) })) duplicatesSkipped++;
-        else {
-          const oldPath = diff.files.find((f) => f.path === v.finding.file)?.oldPath;
-          const f = { ...v.finding, comment: neutralizeQuickActions(v.finding.comment), ...(oldPath && oldPath !== v.finding.file ? { oldPath } : {}) };
-          if (f.skill === 'unattributed') f.included = false;
-          findings.push(f);
+        if (findings.some((f) => f.id === v.finding.id)) {
+          drop('Duplicate within this review');
+          continue;
         }
+        const seen = duplicateStatus(v.finding, notes, { verifyMarker: (fp, mac) => store.verifyMarker(scope, fp, mac), trustedAuthor });
+        if (seen === 'duplicate') {
+          duplicatesSkipped++;
+          continue;
+        }
+        const oldPath = diff.files.find((f) => f.path === v.finding.file)?.oldPath;
+        const f = { ...v.finding, comment: neutralizeQuickActions(v.finding.comment), ...(oldPath && oldPath !== v.finding.file ? { oldPath } : {}) };
+        if (f.skill === 'unattributed') f.included = false;
+        if (seen === 'possible') f.possiblyCommented = true;
+        findings.push(f);
       }
 
       job.stage = 'humanize';
@@ -214,7 +225,7 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
     if (available.missing.length) limitations.push(`Humanize skill not installed (${available.missing.join(', ')}); only ${wanted.join(', ')} was applied.`);
     try {
       const comments = findings.map((f) => ({ id: f.id, text: f.comment }));
-      const run = await claude.run({ prompt: humanizePrompt(tag, comments, wanted), schema: HUMANIZE_SCHEMA, tools: ['Skill'], repoDir, runDir, budgetUsd: config.reviewBudgetUsd, timeoutMs: left() });
+      const run = await claude.run({ prompt: humanizePrompt(tag, comments, wanted), schema: HUMANIZE_SCHEMA, tools: ['Skill'], skills: wanted, repoDir, runDir, budgetUsd: config.reviewBudgetUsd, timeoutMs: left() });
       checkSkills(run.skills, HUMANIZE_SKILLS);
       if (!wanted.every((n) => run.skills.includes(n))) {
         limitations.push(`Humanizing did not run ${wanted.filter((n) => !run.skills.includes(n)).join(', ')}; the original text was kept.`);

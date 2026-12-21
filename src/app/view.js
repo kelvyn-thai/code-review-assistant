@@ -29,7 +29,11 @@ const chip = (text, cls, title) => h('span', { class: `chip ${cls}`, title }, te
 const STATE_LABEL = { opened: 'Opened', merged: 'Merged', closed: 'Closed' };
 const SEVERITY_MARK = { Critical: '!!', Major: '!', Minor: '–', Suggestion: '+' };
 
+const STAGE_LABEL = { starting: 'Starting', diff: 'Reading the merge request', review: 'Running review skills', validate: 'Checking findings against the diff', humanize: 'Polishing comments' };
+
 export const stageLabel = (stage) => {
+  const known = STAGE_LABEL[stage];
+  if (known) return `${known}…`;
   const s = String(stage || 'running').replace(/[_-]+/g, ' ').trim();
   return `${s.charAt(0).toUpperCase()}${s.slice(1)}…`;
 };
@@ -90,6 +94,7 @@ function findingItem(f, session, handlers, ui, refs) {
       result ? resultChip(result) : null),
     text,
     note,
+    f.possiblyCommented ? h('p', { class: 'field-note small', text: 'Someone may already have commented on this. Check the merge request before posting.' }) : null,
     f.originalComment && f.originalComment !== f.comment && !locked
       ? h('button', { type: 'button', class: 'btn small', 'data-focus': `restore-${f.id}`, 'aria-label': `Restore original text for ${name}`, on: { click: () => handlers.onRestore?.(f.id) } }, 'Restore original')
       : null,
@@ -142,14 +147,14 @@ export function renderDetail(root, ctx, handlers) {
 
   refs.stage = h('span', { text: stageLabel(session.stage) });
   const progress = running ? h('p', { class: 'progress', role: 'status', tabindex: '-1', 'data-focus-fallback': '' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), refs.stage) : null;
-  const error = session.error ? h('div', { class: 'banner error', role: 'alert', tabindex: '-1', 'data-focus-fallback': '' },
+  const error = session.error ? h('div', { class: 'banner error', role: 'alert', tabindex: '-1', 'data-focus-fallback': '', 'data-outcome': '' },
     h('strong', { text: session.error.kind === 'head_changed' ? 'Merge request changed' : 'Review problem' }),
     h('p', { text: session.error.message }),
     session.error.detail ? h('p', { class: 'muted', text: session.error.detail }) : null,
     h('button', { type: 'button', class: 'btn', on: { click: handlers.onRun } }, session.error.kind === 'head_changed' ? 'Re-run review on the new commit' : 'Try again')) : null;
 
   const pe = session.postError;
-  const postError = pe ? h('div', { class: 'banner error', role: 'alert' },
+  const postError = pe ? h('div', { class: 'banner error', role: 'alert', tabindex: '-1', 'data-outcome': '' },
     h('strong', { text: pe.kind === 'head_changed' ? 'Merge request changed' : pe.kind === 'post_error' ? (pe.step === 'save' ? 'Saving problem' : 'Posting problem') : 'Could not reach the bridge' }),
     h('p', { text: pe.message }),
     pe.detail ? h('p', { class: 'muted', text: pe.detail }) : null,
@@ -173,7 +178,7 @@ function renderDraft(session, handlers, ui, refs) {
   const outcome = session.outcome;
   return h('section', { class: 'draft', 'aria-labelledby': 'draft-h' },
     h('div', { class: 'draft-head' }, h('h3', { id: 'draft-h', tabindex: '-1', 'data-focus-fallback': '', text: 'Review draft' }), refs.ready),
-    outcome ? h('p', { class: `banner ${outcome.tone}`, role: 'status', text: outcome.text }) : null,
+    outcome ? h('p', { class: `banner ${outcome.tone}`, role: 'status', tabindex: '-1', 'data-outcome': '', text: outcome.text }) : null,
     note ? h('p', { class: 'muted', text: note }) : null,
     limits.map((l) => h('p', { class: 'muted', text: l })),
     main.length ? h('ul', { class: 'findings' }, main.map((f) => findingItem(f, session, handlers, ui, refs))) : h('p', { class: 'muted', text: session.draft.findings.length ? 'Only suggestions were found.' : 'No findings. Nothing to post.' }),
@@ -263,6 +268,13 @@ export function preserveFocus(panel, render) {
   const same = key && doc.querySelector(`[data-focus="${key}"]`);
   if (same && !same.disabled) return same.focus();
   (panel.querySelector?.('[data-focus-fallback]') ?? panel).focus?.();
+}
+
+// A disabled or replaced control leaves focus on <body>; after a post or a failed review, move it to the result, unless the user went elsewhere.
+export function focusOutcome(panel) {
+  const active = doc.activeElement;
+  if (active && active !== doc.body && !panel.contains?.(active)) return;
+  panel.querySelector?.('[data-outcome]')?.focus?.();
 }
 
 export const openDialog = (dialog) => (dialog.showModal ? dialog.showModal() : dialog.setAttribute('open', ''));

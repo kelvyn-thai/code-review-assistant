@@ -26,17 +26,23 @@ export function parseMrUrl(url) {
   };
 }
 
-export function extractMrUrls(text, { host } = {}) {
+function candidates(text) {
   if (typeof text !== 'string') return [];
-  const urls = [];
   const decoded = text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
-  for (const [candidate] of decoded.matchAll(URL_CANDIDATE)) {
-    const mr = parseMrUrl(candidate.replace(TRAILING_PUNCTUATION, ''));
+  return [...decoded.matchAll(URL_CANDIDATE)].map(([c]) => c.replace(TRAILING_PUNCTUATION, ''));
+}
+
+export function extractMrUrls(text, { host } = {}) {
+  const urls = [];
+  for (const candidate of candidates(text)) {
+    const mr = parseMrUrl(candidate);
     if (!mr || (host && mr.host !== host)) continue;
     if (!urls.includes(mr.url)) urls.push(mr.url);
   }
   return urls;
 }
+
+export const countOtherLinks = (text) => candidates(text).filter((c) => !parseMrUrl(c)).length;
 
 export function dedupeMrs(mrs) {
   const seen = new Set();

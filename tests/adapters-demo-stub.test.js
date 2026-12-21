@@ -43,3 +43,22 @@ test('head-changed scenario fails the first post only; partial-failure fails one
   const res = parse(await partial.callTool('host:cra-bridge', 'post_draft', { findingIds: ['f1', 'f2', 'f3'] }));
   assert.deepEqual(res.results.map((r) => r.status), ['posted', 'failed', 'skipped_duplicate']);
 });
+
+test('demo stub uses the real bridge stage names and error codes, and offers a restorable comment', async () => {
+  const mcp = await load().claude.use('mcp');
+  const status = async () => parse(await mcp.callTool('host:cra-bridge', 'review_status', {}));
+  assert.equal((await status()).stage, 'diff');
+  assert.equal((await status()).stage, 'review');
+  const done = await status();
+  assert.equal(done.state, 'done');
+  const restorable = done.result.findings.filter((f) => f.originalComment && f.originalComment !== f.comment);
+  assert.equal(restorable.length, 1);
+  const failing = await load('#review-error').claude.use('mcp');
+  const err = parse(await failing.callTool('host:cra-bridge', 'review_status', {}));
+  assert.deepEqual([err.stage, err.error.code], ['review', 'claude_failed']);
+  const partial = await load('#partial-failure').claude.use('mcp');
+  const res = parse(await partial.callTool('host:cra-bridge', 'post_draft', { findingIds: ['f1', 'f2'] }));
+  assert.equal(res.results[1].error, 'post_failed');
+  const down = await load('#post-error').claude.use('mcp');
+  assert.equal(parse(await down.callTool('host:cra-bridge', 'post_draft', { findingIds: ['f1'] })).code, 'internal');
+});

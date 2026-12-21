@@ -102,7 +102,7 @@ export function describeSave(sent, got) {
 }
 
 // post_draft throws only before the first POST; per-comment failures come back as results.
-const NOTHING_POSTED = new Set(['glab_failed', 'busy', 'confirm_required', 'unknown_draft', 'invalid_argument', 'state_corrupt', 'wrong_host', 'unknown_mr', 'no_host', 'comment_invalid', 'unknown_finding']);
+const NOTHING_POSTED = new Set(['glab_failed', 'busy', 'confirm_required', 'unknown_draft', 'invalid_argument', 'state_corrupt', 'wrong_host', 'unknown_mr', 'no_host', 'comment_invalid', 'unknown_finding', 'scan_incomplete']);
 
 const FAILURE_COPY = {
   head_changed: 'the merge request has new commits',
@@ -134,8 +134,6 @@ export function accountLine(account, configDir) {
   return { ok: true, text: `Reviewing as ${account.orgName || 'your Claude account'} (${account.authMethod || 'unknown sign-in'}), ${folder}.` };
 }
 
-export const sameHead = (mr, headSha) => !mr?.headSha || !headSha || mr.headSha === headSha;
-
 const ERROR_COPY = {
   server_not_connected: ['bridge_offline', 'The local bridge is not running.'],
   capability_disabled: ['bridge_offline', 'This view cannot reach the local bridge.'],
@@ -152,6 +150,7 @@ const ERROR_COPY = {
   host_not_signed_in: ['host_not_signed_in', 'glab is not signed in to that GitLab host. Run glab auth login for it, then save again.'],
   claude_not_signed_in: ['claude_not_signed_in', 'Claude is not signed in on this machine. Run claude auth login in a terminal, then retry.'],
   state_corrupt: ['state_corrupt', 'The bridge state file was damaged and has been moved aside. Retry to start from an empty state; earlier drafts are gone.'],
+  scan_incomplete: ['scan_incomplete', 'Too many existing comments to check for duplicates, so nothing was posted. Copy the comments and post them manually in GitLab.'],
   comment_invalid: ['comment_invalid', `A comment is empty or longer than ${COMMENT_MAX} characters.`],
 };
 
@@ -161,6 +160,8 @@ export function describeError(e) {
   if (known) return { kind: known[0], code, message: known[1], detail: e?.message ?? '' };
   return { kind: 'review_error', code, message: e?.message || 'Something went wrong.', detail: '' };
 }
+
+export const ignoredLinksNote = (n) => (n > 0 ? ` ${n} ${n === 1 ? 'link' : 'links'} ignored (not merge requests).` : '');
 
 export const dropNote = (draft) => {
   const parts = (draft?.dropped ?? []).filter((d) => d.count > 0).map((d) => `${d.count} ${d.reason}`);
@@ -183,7 +184,5 @@ export function normalizePrefs(raw) {
     assignee: str(r.assignee) || 'all',
   };
 }
-
-export const splitUrls = (text) => text.split(/\s+/).filter(Boolean);
 
 export const parseExcluded = (text) => [...new Set(text.split(/[,\n]/).map((s) => s.trim()).filter(Boolean))];
