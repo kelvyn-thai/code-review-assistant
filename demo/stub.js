@@ -1,5 +1,5 @@
 // Demo runtime: fakes window.claude with SYNTHETIC data so the page runs in a plain browser.
-// Scenarios via URL hash or query: #offline, #slack-missing, #slack-unverified, #head-changed, #partial-failure, #review-error.
+// Scenarios via URL hash or query: #offline, #slack-missing, #slack-unverified, #head-changed, #partial-failure, #review-error, #post-error.
 // Never talks to a connector, to GitLab or to Claude.
 (() => {
   const scenario = (location.hash.slice(1) || new URLSearchParams(location.search).get('scenario') || '').toLowerCase();
@@ -36,15 +36,20 @@
   };
 
   const findings = () => [
-    { id: 'f1', severity: 'Major', file: 'src/config.ts', line: 28, inline: true, duplicate: false, included: true, skill: 'review-codes-code-quality', issue: 'The tooling folder is still picked up by test discovery.', recommendation: 'Exclude it in the test config.', evidence: "include: ['**/*.test.ts', 'tools/**']", comment: 'This glob still matches `tools/`, so tooling scripts run as tests. Drop `tools/**` from `include` or add it to `exclude`.' },
-    { id: 'f2', severity: 'Minor', file: 'src/hooks/useItems.ts', line: 42, inline: true, duplicate: false, included: true, skill: 'review-codes-frontend-engineering', issue: 'Effect derives state.', recommendation: 'Compute during render.', evidence: 'useEffect(() => setVisible(items.filter(isVisible)), [items])', comment: 'This effect only derives `visible` from `items`. Compute it during render, or use `useMemo`, so the list does not render twice.' },
-    { id: 'f3', severity: 'Suggestion', file: '', line: 0, inline: false, duplicate: false, included: false, skill: 'review-codes-code-quality', issue: 'Name the constant.', recommendation: 'Extract it.', evidence: 'const LIMIT = 50 // repeated in three files', comment: 'Consider one shared `PAGE_LIMIT` constant. The value 50 appears in three files.' },
+    { id: 'f1', severity: 'Major', file: 'src/config.ts', line: 28, inline: true, included: true, skill: 'review-codes-code-quality', issue: 'The tooling folder is still picked up by test discovery.', recommendation: 'Exclude it in the test config.', evidence: "include: ['**/*.test.ts', 'tools/**']", comment: 'This glob still matches `tools/`, so tooling scripts run as tests. Drop `tools/**` from `include` or add it to `exclude`.' },
+    { id: 'f2', severity: 'Minor', file: 'src/hooks/useItems.ts', line: 42, inline: true, included: true, skill: 'review-codes-frontend-engineering', issue: 'Effect derives state.', recommendation: 'Compute during render.', evidence: 'useEffect(() => setVisible(items.filter(isVisible)), [items])', comment: 'This effect only derives `visible` from `items`. Compute it during render, or use `useMemo`, so the list does not render twice.' },
+    { id: 'f3', severity: 'Suggestion', file: '', line: 0, inline: false, included: false, skill: 'review-codes-code-quality', issue: 'Name the constant.', recommendation: 'Extract it.', evidence: 'const LIMIT = 50 // repeated in three files', comment: 'Consider one shared `PAGE_LIMIT` constant. The value 50 appears in three files.' },
   ];
 
   const bridge = {
     bridge_status: () => ok({ version: '0.1.0', glabAuthenticated: true, gitlabHost: HOST, claudeAvailable: true, config }),
     get_config: () => ok(config),
-    save_config: ({ config: next }) => { config = { ...config, ...next }; return ok(config); },
+    save_config: ({ config: next }) => {
+      const host = String(next.gitlabHost ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
+      if (host && host !== HOST && host !== 'other.example.com') return fail('host_not_signed_in', 'glab is not signed in to this host');
+      config = { ...config, ...next, gitlabHost: host || HOST };
+      return ok(config);
+    },
     resolve_mrs: ({ urls }) => {
       const mrs = [];
       const errors = [];
@@ -56,7 +61,7 @@
       }
       return ok({ mrs, errors });
     },
-    discover_skills: () => ok({ review: [{ name: 'review-codes-code-quality', description: 'Quality review' }], humanize: [{ name: 'humanizer' }], missing: [] }),
+    discover_skills: () => ok({ review: [{ name: 'review-codes-code-quality', description: 'Quality review' }, { name: 'review-codes-security', description: 'Security review' }], humanize: [{ name: 'humanizer' }], missing: [] }),
     plan_review: ({ mrId }) => ok({ mr: {}, files: [{ path: 'src/config.ts', added: 3, deleted: 1, status: 'modified' }], selected: [{ skill: 'review-codes-code-quality', reason: 'Always included' }, { skill: 'review-codes-frontend-engineering', reason: 'TypeScript and React files changed' }], skipped: [{ skill: 'review-codes-security', reason: 'No auth or input handling changes' }] }),
     review_start: () => { polls = 0; return ok({ jobId: 'job-1' }); },
     review_status: () => {
@@ -68,6 +73,7 @@
     save_draft: ({ draftId, edits }) => ok({ draftId, included: edits.filter((e) => e.included).length }),
     post_draft: ({ findingIds }) => {
       postCalls += 1;
+      if (scenario === 'post-error' && postCalls === 1) return fail('upstream_error', 'GitLab returned 502');
       if (scenario === 'head-changed' && postCalls === 1) { headSha = 'e4f5a6b'; return fail('head_changed', 'The merge request head changed.'); }
       const results = findingIds.map((id, i) => {
         if (scenario === 'partial-failure' && postCalls === 1) return i === 0 ? { findingId: id, status: 'posted', mode: 'inline' } : i === 1 ? { findingId: id, status: 'failed', mode: 'inline', error: 'GitLab rejected the line position' } : { findingId: id, status: 'skipped_duplicate', mode: 'mr_note' };

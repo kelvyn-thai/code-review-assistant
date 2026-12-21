@@ -7,7 +7,8 @@ export class BridgeError extends Error {
   }
 }
 
-const ENV_KEYS = ['HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG'];
+const ENV_KEYS = ['HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'CLAUDE_CONFIG_DIR'];
+const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 
 export function safeEnv() {
   const env = { PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin' };
@@ -16,31 +17,53 @@ export function safeEnv() {
   return env;
 }
 
-export function runProcess(bin, args, { input = '', cwd, timeoutMs = 60_000 } = {}) {
-  return new Promise((resolve) => {
-    let stdout = '';
-    let stderr = '';
+export function runProcess(bin, args, { input = '', cwd, timeoutMs = 60_000, maxBytes = MAX_OUTPUT_BYTES } = {}) {
+  return new Promise((resolve, reject) => {
+    const out = { stdout: '', stderr: '' };
+    const size = { stdout: 0, stderr: 0 };
     let timedOut = false;
+    let settled = false;
     let child;
     try {
-      child = spawn(bin, args, { env: safeEnv(), cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+      child = spawn(bin, args, { env: safeEnv(), cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     } catch {
-      return resolve({ code: -1, stdout, stderr, timedOut, missing: true });
+      return resolve({ code: -1, ...out, timedOut, missing: true });
     }
+    // Detached makes the child a group leader, so the negative pid reaches grandchildren too.
+    const killGroup = () => {
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        child.kill('SIGKILL');
+      }
+    };
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGKILL');
+      killGroup();
     }, timeoutMs);
-    child.stdout.on('data', (d) => (stdout += d));
-    child.stderr.on('data', (d) => (stderr += d));
+    for (const name of ['stdout', 'stderr']) {
+      child[name].on('data', (d) => {
+        if (settled) return;
+        size[name] += d.length;
+        if (size[name] > maxBytes) {
+          settled = true;
+          clearTimeout(timer);
+          killGroup();
+          return reject(new BridgeError('output_too_large', 'The process produced too much output'));
+        }
+        out[name] += d;
+      });
+    }
     child.stdin.on('error', () => {});
     child.on('error', () => {
       clearTimeout(timer);
-      resolve({ code: -1, stdout, stderr, timedOut, missing: true });
+      if (!settled) resolve({ code: -1, ...out, timedOut, missing: true });
+      settled = true;
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolve({ code, stdout, stderr, timedOut });
+      if (!settled) resolve({ code, ...out, timedOut });
+      settled = true;
     });
     child.stdin.end(input);
   });

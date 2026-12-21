@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseChannels, parseMessages, mrUrlsFromMessages, slackClient, pickArg, ARGS_UNKNOWN, UNVERIFIED } from '../src/adapters/slack.js';
+import { resolveRange } from '../src/core/date-range.js';
 
 // Every payload below is SYNTHETIC. Real Slack connector payload shapes are UNVERIFIED.
 const U1 = 'https://gitlab.example.com/acme/dashboard/-/merge_requests/1537';
@@ -27,6 +28,16 @@ test('synthetic message shapes: messages array, bare array, text result, nested 
   assert.equal(parseMessages([{ text: U1 }]).messages.length, 1);
   assert.equal(parseMessages({ results: `Message from a at 2026-01-01: ${U1}` }).messages[0].ts, null);
   assert.match(parseMessages({ messages: [{ attachments: [{ title_link: U2 }] }] }).messages[0].text, /624/);
+});
+
+test('both range bounds are inclusive, so a custom range keeps its whole last day', () => {
+  const range = resolveRange('custom', new Date(2026, 11, 21), { from: '2026-12-01', to: '2026-12-03' });
+  const at = (ts) => mrUrlsFromMessages([{ ts, text: U1 }], range).urls.length;
+  assert.equal(at(range.oldest - 1), 0);
+  assert.equal(at(range.oldest), 1);
+  assert.equal(at(range.latest), 1);
+  assert.equal(at(range.latest + 1), 0);
+  assert.equal(new Date(range.latest * 1000).getDate(), 3);
 });
 
 test('an unknown message shape is unverified', () => {
@@ -103,4 +114,15 @@ test('a typed name that matches no known channel is reported, not sent', async (
 test('pickArg prefers earlier candidates', () => {
   assert.equal(pickArg({ properties: { channel: {}, channel_id: {} } }, ['channel_id', 'channel']), 'channel_id');
   assert.equal(pickArg(null, ['x']), null);
+});
+
+test('reading reports when the page cap was hit and how many messages had no date', async () => {
+  const { client } = fake({ read: { messages: [{ ts: '150', text: U1 }, { text: U2 }], next_cursor: 'more' } });
+  const res = await client.readMrUrls({ channel: 'C0123456789', range: { oldest: 100, latest: 200 } });
+  assert.equal(res.truncated, true);
+  assert.equal(res.undated, 5);
+  assert.equal(res.messageCount, 10);
+  const once = fake({ read: { messages: [{ ts: '150', text: U1 }] } });
+  const done = await once.client.readMrUrls({ channel: 'C0123456789', range: { oldest: 100, latest: 200 } });
+  assert.deepEqual([done.truncated, done.undated], [false, 0]);
 });

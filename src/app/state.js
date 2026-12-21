@@ -4,7 +4,12 @@ export const REVIEW_STATUS = {
   draft_ready: { label: 'Draft ready', mark: '◑' },
   posted: { label: 'Posted', mark: '●' },
   partial: { label: 'Partial', mark: '◐' },
+  error: { label: 'Needs retry', mark: '✕' },
 };
+
+export const REPO_URL = 'https://github.com/kelvyn-thai/code-review-assistant';
+export const COMMENT_MAX = 4000;
+export const UNASSIGNED = '__unassigned__';
 
 export const SEVERITY_ORDER = ['Critical', 'Major', 'Minor', 'Suggestion'];
 export const RANGE_PRESETS = [
@@ -14,7 +19,7 @@ export const RANGE_PRESETS = [
   { value: 'custom', label: 'Custom' },
 ];
 
-export const newSession = () => ({ phase: 'idle', stage: '', draft: null, selected: new Set(), results: new Map(), error: null, planned: null, outcome: null });
+export const newSession = () => ({ phase: 'idle', stage: '', draft: null, selected: new Set(), results: new Map(), error: null, postError: null, planned: null, outcome: null, baseline: null });
 
 export const statusOf = (session) => {
   switch (session?.phase) {
@@ -22,13 +27,17 @@ export const statusOf = (session) => {
     case 'draft': return 'draft_ready';
     case 'posted': return 'posted';
     case 'partial': return 'partial';
-    default: return 'not_reviewed';
+    default: return session?.error ? 'error' : 'not_reviewed';
   }
 };
 
 export const assigneesOf = (mrs) => [...new Set(mrs.flatMap((m) => m.assignees ?? []).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
-export const filterByAssignee = (mrs, assignee) => (!assignee || assignee === 'all' ? mrs : mrs.filter((m) => (m.assignees ?? []).includes(assignee)));
+export const filterByAssignee = (mrs, assignee) => {
+  if (!assignee || assignee === 'all') return mrs;
+  if (assignee === UNASSIGNED) return mrs.filter((m) => !(m.assignees ?? []).length);
+  return mrs.filter((m) => (m.assignees ?? []).includes(assignee));
+};
 
 export const mergeMrs = (current, incoming) => {
   const byId = new Map(current.map((m) => [m.id, m]));
@@ -54,7 +63,48 @@ export function postSummary(session) {
   return { count: picked.length, inline, mrLevel: picked.length - inline };
 }
 
-export const editsFor = (session) => (session.draft?.findings ?? []).map((f) => ({ findingId: f.id, comment: f.comment, included: session.selected.has(f.id) }));
+export const editsFor = (session) => (session.draft?.findings ?? []).map((f) => ({ findingId: f.id, comment: (f.comment ?? '').trim(), included: session.selected.has(f.id) }));
+
+export const commentProblem = (text) => {
+  const t = (text ?? '').trim();
+  if (!t) return 'A comment cannot be empty. Write something or untick it.';
+  if (t.length > COMMENT_MAX) return `Too long: ${t.length} of ${COMMENT_MAX} characters.`;
+  return '';
+};
+
+export const commentProblems = (session) => (session.draft?.findings ?? []).filter((f) => session.selected.has(f.id) && !isPosted(session, f.id) && commentProblem(f.comment)).map((f) => f.id);
+
+export const findingName = (f) => {
+  const issue = String(f.issue || f.comment || '').replace(/\s+/g, ' ').trim();
+  return `${f.severity}: ${issue.length > 60 ? `${issue.slice(0, 57)}…` : issue || 'no description'}`;
+};
+
+export const mrLabel = (mr) => {
+  let host = mr.host ?? '';
+  try { host ||= new URL(mr.url).host; } catch { /* label falls back to the path */ }
+  return `${host ? `${host}/` : ''}${mr.projectPath}!${mr.iid}`;
+};
+
+export const hasUnpostedWork = (session) => {
+  if (!['draft', 'partial', 'posted'].includes(session?.phase) || !session.draft) return false;
+  const base = session.baseline;
+  return postableIds(session).length > 0 || (session.draft.findings ?? []).some((f) => base && base.get(f.id) !== f.comment);
+};
+
+export function describeSave(sent, got) {
+  const fields = [['gitlabHost', 'GitLab host'], ['defaultProfile', 'default profile'], ['defaultRange', 'default range'], ['excludedSkills', 'excluded skills'], ['extraSkills', 'extra skills']];
+  const show = (v) => (Array.isArray(v) ? v.join(', ') : String(v ?? ''));
+  const changed = fields.filter(([k]) => show(sent[k]) !== show(got?.[k]));
+  if (!changed.length) return { ok: true, text: `Saved. GitLab host is ${got?.gitlabHost || 'not set'}.` };
+  return { ok: false, text: `Saved, but the bridge changed: ${changed.map(([k, n]) => `${n} is "${show(got?.[k])}" (you typed "${show(sent[k])}")`).join('; ')}.` };
+}
+
+export function describePostError(e, step) {
+  const base = describeError(e);
+  if (base.kind === 'head_changed' || base.kind === 'bridge_offline') return { ...base, step };
+  const lead = step === 'save' ? 'Your edits could not be saved to the bridge, so nothing was posted.' : 'Posting did not finish, so some comments may or may not be on GitLab.';
+  return { kind: 'post_error', code: base.code, step, message: `${lead} Your draft and edits are kept here.`, detail: base.message };
+}
 
 export function applyPostResults(session, results) {
   for (const r of results) session.results.set(r.findingId, r);
@@ -79,6 +129,8 @@ const ERROR_COPY = {
   needs_reauth: ['reauth', 'Reconnect the connector in claude.ai Settings, then retry.'],
   approval_required: ['approval', 'Approve the connector call when Claude asks, then retry.'],
   cancelled: ['approval', 'The call was declined or cancelled.'],
+  host_not_signed_in: ['host_not_signed_in', 'glab is not signed in to that GitLab host. Run glab auth login for it, then save again.'],
+  comment_invalid: ['comment_invalid', `A comment is empty or longer than ${COMMENT_MAX} characters.`],
 };
 
 export function describeError(e) {

@@ -23,14 +23,25 @@ const REACT_FILE = /\.[jt]sx$/;
 const API_MODEL_PATH = /(^|\/)(services|api|models|types|dto|schemas)\/|\.(api|dto|model|schema)\.[jt]s$/;
 const MODULE_PATH = /(^|\/)(modules|features)\//;
 
+const NON_SOURCE = /\.(md|mdx|txt|png|jpe?g|gif|svg|webp|ico|lock)$|(^|\/)(package-lock\.json|pnpm-lock\.yaml)$/i;
+const FRONTEND_FILE = /\.([cm]?[jt]sx?|css|scss|less|vue|svelte|html)$|(^|\/)(src|app|pages|components|hooks)\/.*\.json$/;
+
+const isSource = (p) => !NON_SOURCE.test(p);
+
 const pathOf = (f) => (typeof f === 'string' ? f : f.path);
 const firstMatch = (paths, re) => paths.find((p) => re.test(p));
 
 function rules(paths, diffText) {
   const tsx = paths.filter((p) => REACT_FILE.test(p));
   return [
-    ['review-codes-code-quality', () => 'Always run: checks the change against repo standards.'],
-    ['review-codes-frontend-engineering', () => 'Always run: reviews state ownership and frontend architecture.'],
+    ['review-codes-code-quality', () => {
+      const p = paths.find(isSource);
+      if (p) return `${p} is a source file, so check it against repo standards.`;
+    }],
+    ['review-codes-frontend-engineering', () => {
+      const p = firstMatch(paths, FRONTEND_FILE);
+      if (p) return `${p} is frontend code, so review state ownership and architecture.`;
+    }],
     ['review-codes-security', () => {
       const p = firstMatch(paths, SECURITY_PATH);
       if (p) return `${p} looks like auth, session, token, route handler, middleware or env code.`;
@@ -72,7 +83,8 @@ export function selectSkills({ files = [], available = [], profile = 'frontend',
   const installed = new Set(available.map(nameOf));
   const dropped = new Set(excluded);
   const candidates = [];
-  for (const [skill, why] of rules(paths, text)) {
+  const docsOnly = !paths.some(isSource);
+  for (const [skill, why] of docsOnly ? [] : rules(paths, text)) {
     const reason = why();
     if (reason) candidates.push({ skill, reason });
   }
@@ -80,7 +92,7 @@ export function selectSkills({ files = [], available = [], profile = 'frontend',
     if (!candidates.some((c) => c.skill === skill)) candidates.push({ skill, reason: 'Added by your extra skills setting.' });
   }
   const selected = [];
-  const skipped = [];
+  const skipped = docsOnly ? [{ skill: 'all review skills', reason: 'no source files changed' }] : [];
   for (const c of candidates) {
     if (dropped.has(c.skill)) continue;
     if (installed.has(c.skill)) selected.push(c);

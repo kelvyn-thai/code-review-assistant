@@ -48,15 +48,15 @@ export function createMrs({ glab, store }) {
       if (p) parsed.push(p);
       else errors.push({ url: String(url), code: 'invalid_url' });
     }
-    const wanted = dedupeMrs(parsed);
-    if (!wanted.length) return { mrs: [], errors };
+    if (!parsed.length) return { mrs: [], errors };
     const allowed = await host();
+    const onHost = [];
+    for (const p of dedupeMrs(parsed)) {
+      if (p.host === allowed) onHost.push(p);
+      else errors.push({ url: p.url, code: 'wrong_host' });
+    }
     const mrs = [];
-    for (const p of wanted) {
-      if (p.host !== allowed) {
-        errors.push({ url: p.url, code: 'wrong_host' });
-        continue;
-      }
+    for (const p of onHost) {
       try {
         mrs.push((await fetchMr(p)).mr);
         known.set(p.id, p);

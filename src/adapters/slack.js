@@ -122,15 +122,17 @@ export function slackClient(call, mcp) {
 
     const messages = [];
     let cursor = null;
+    let truncated = false;
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const parsed = parseMessages(await call('Slack', 'slack_read_channel', cursor && cursorArg ? { ...base, [cursorArg]: cursor } : base));
       if (parsed.state !== 'ok') return { state: UNVERIFIED, urls: [] };
       messages.push(...parsed.messages);
       cursor = parsed.cursor;
       if (!cursor || !cursorArg) break;
+      truncated = page === MAX_PAGES - 1;
     }
     const { urls, rangeApplied } = mrUrlsFromMessages(messages, range);
-    return { state: 'ok', urls, rangeApplied, messageCount: messages.length };
+    return { state: 'ok', urls, rangeApplied, messageCount: messages.length, truncated, undated: messages.filter((m) => m.ts == null).length };
   };
 
   return { listChannels, readMrUrls };

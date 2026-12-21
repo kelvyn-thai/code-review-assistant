@@ -17,7 +17,8 @@ test('review status badge follows the session phase', () => {
   assert.equal(S.statusOf({ phase: 'draft' }), 'draft_ready');
   assert.equal(S.statusOf({ phase: 'posted' }), 'posted');
   assert.equal(S.statusOf({ phase: 'partial' }), 'partial');
-  assert.deepEqual(Object.values(S.REVIEW_STATUS).map((s) => s.label), ['Not reviewed', 'Reviewing', 'Draft ready', 'Posted', 'Partial']);
+  assert.deepEqual(Object.values(S.REVIEW_STATUS).map((s) => s.label), ['Not reviewed', 'Reviewing', 'Draft ready', 'Posted', 'Partial', 'Needs retry']);
+  assert.equal(S.statusOf({ phase: 'idle', error: { kind: 'review_error' } }), 'error');
 });
 
 test('assignee filter is client side and lists assignees found in the MRs', () => {
@@ -25,6 +26,7 @@ test('assignee filter is client side and lists assignees found in the MRs', () =
   assert.deepEqual(S.assigneesOf(mrs), ['Lee', 'Sam']);
   assert.deepEqual(S.filterByAssignee(mrs, 'Sam').map((m) => m.id), [1]);
   assert.equal(S.filterByAssignee(mrs, 'all').length, 3);
+  assert.deepEqual(S.filterByAssignee(mrs, S.UNASSIGNED).map((m) => m.id), [3]);
 });
 
 test('mergeMrs updates a known MR instead of duplicating it', () => {
@@ -90,4 +92,62 @@ test('links are only followed when https', () => {
 
 test('excluded skills parse from a comma list', () => {
   assert.deepEqual(S.parseExcluded(' a, b ,,a\nc'), ['a', 'b', 'c']);
+});
+
+test('comments are validated before posting: blank, whitespace-only and over 4000 characters block, edits are trimmed', () => {
+  const s = sessionWith([finding('1', 'Major'), finding('2', 'Minor'), finding('3', 'Minor')]);
+  assert.deepEqual(S.commentProblems(s), []);
+  s.draft.findings[0].comment = '   \n ';
+  s.draft.findings[1].comment = 'x'.repeat(S.COMMENT_MAX + 1);
+  assert.deepEqual(S.commentProblems(s), ['1', '2']);
+  s.selected.delete('1');
+  assert.deepEqual(S.commentProblems(s), ['2']);
+  s.draft.findings[1].comment = `  ${'x'.repeat(S.COMMENT_MAX)}  `;
+  assert.deepEqual(S.commentProblems(s), []);
+  assert.equal(S.editsFor(s)[1].comment.length, S.COMMENT_MAX);
+});
+
+test('post and save failures keep the draft and are not review errors; head change and offline keep their kind', () => {
+  const save = S.describePostError({ code: 'upstream_error', message: 'boom' }, 'save');
+  assert.equal(save.kind, 'post_error');
+  assert.match(save.message, /nothing was posted/);
+  assert.equal(save.detail, 'boom');
+  assert.match(S.describePostError({ code: 'upstream_error' }, 'post').message, /may or may not/);
+  assert.equal(S.describePostError({ code: 'head_changed' }, 'post').kind, 'head_changed');
+  assert.equal(S.describePostError({ code: 'server_not_connected' }, 'post').kind, 'bridge_offline');
+});
+
+test('settings save reports what the bridge returned and warns when it differs', () => {
+  const sent = { gitlabHost: 'GitLab.Example.com', defaultProfile: 'frontend', defaultRange: '3d', excludedSkills: [], extraSkills: [] };
+  assert.equal(S.describeSave(sent, { ...sent }).ok, true);
+  assert.match(S.describeSave(sent, { ...sent }).text, /GitLab host is GitLab\.Example\.com/);
+  const diff = S.describeSave(sent, { ...sent, gitlabHost: 'gitlab.example.com' });
+  assert.equal(diff.ok, false);
+  assert.match(diff.text, /GitLab host is "gitlab\.example\.com" \(you typed "GitLab\.Example\.com"\)/);
+  assert.match(S.describeError({ code: 'host_not_signed_in' }).message, /not signed in to that GitLab host/);
+});
+
+test('finding names carry severity and the issue, and the MR label is host/path!iid', () => {
+  assert.equal(S.findingName({ severity: 'Major', issue: 'Effect  derives state.' }), 'Major: Effect derives state.');
+  assert.ok(S.findingName({ severity: 'Minor', issue: 'y'.repeat(100) }).length <= 70);
+  assert.equal(S.mrLabel({ url: 'https://gitlab.example.com/acme/dashboard/-/merge_requests/7', projectPath: 'acme/dashboard', iid: 7 }), 'gitlab.example.com/acme/dashboard!7');
+});
+
+test('unposted work is detected from selections and edits, and a finished review has none', () => {
+  const s = sessionWith([finding('1', 'Major')]);
+  s.baseline = new Map([['1', 'c-1']]);
+  assert.equal(S.hasUnpostedWork(s), true);
+  s.results.set('1', { findingId: '1', status: 'posted' });
+  assert.equal(S.hasUnpostedWork(s), false);
+  s.draft.findings[0].comment = 'edited';
+  assert.equal(S.hasUnpostedWork(s), true);
+  assert.equal(S.hasUnpostedWork(S.newSession()), false);
+});
+
+test('after a post only posted findings are locked: a never-posted suggestion stays postable', () => {
+  const s = sessionWith([finding('1', 'Major'), finding('2', 'Suggestion')]);
+  S.applyPostResults(s, [{ findingId: '1', status: 'posted' }]);
+  assert.equal(s.phase, 'posted');
+  s.selected.add('2');
+  assert.deepEqual(S.postableIds(s), ['2']);
 });

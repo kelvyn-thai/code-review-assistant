@@ -1,28 +1,29 @@
-import { findEvidenceLine, isAddedLine } from './diff.js';
+import { AMBIGUOUS, findEvidenceLine, isAddedLine } from './diff.js';
 
 export const SEVERITIES = ['Critical', 'Major', 'Minor', 'Suggestion'];
 
 const MARKER = /<!-- cra:fp=([0-9a-f]+) -->/g;
 const OVERLAP_THRESHOLD = 0.7;
+const MIN_EVIDENCE_CHARS = 8;
 
 const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const words = (s) => new Set(String(s).toLowerCase().match(/[a-z0-9_]{3,}/g) ?? []);
 
-function hash(text) {
-  let h1 = 0xdeadbeef;
-  let h2 = 0x41c6ce57;
+function murmur32(text, seed, mul1, mul2) {
+  let h = seed;
   for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 2654435761);
-    h2 = Math.imul(h2 ^ c, 1597334677);
+    h = Math.imul(h ^ text.charCodeAt(i), mul1);
+    h ^= h >>> 15;
   }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return ((h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0'));
+  h = Math.imul(h ^ (h >>> 16), mul2);
+  h = Math.imul(h ^ (h >>> 13), mul1);
+  return ((h ^ (h >>> 16)) >>> 0).toString(16).padStart(8, '0');
 }
 
+const hash = (text) => murmur32(text, 0x9747b28c, 0xcc9e2d51, 0x85ebca6b) + murmur32(text, 0x1b873593, 0x1b873593 | 1, 0xc2b2ae35);
+
 export function fingerprint(finding) {
-  return hash(`${squash(finding.file)}\n${squash(finding.issue).toLowerCase()}`);
+  return hash(`${squash(finding.file)}\n${squash(finding.issue).toLowerCase()}\n${squash(finding.evidence)}`);
 }
 
 export const fingerprintMarker = (fp) => `<!-- cra:fp=${fp} -->`;
@@ -44,9 +45,12 @@ export function validateFinding(raw, { files, readFile }) {
   if (!file) return reject('Missing file');
   if (!issue) return reject('Missing issue text');
   if (!evidence) return reject('Missing evidence');
+  if (evidence.replace(/\s/g, '').length < MIN_EVIDENCE_CHARS) return reject('Evidence too short');
   const content = readFile(file);
   if (typeof content !== 'string') return reject(`File not available: ${file}`);
-  const line = findEvidenceLine(content, evidence, (n) => isAddedLine(files, file, n));
+  const near = Number.isInteger(raw.line) ? raw.line : Number.NaN;
+  const line = findEvidenceLine(content, evidence, (n) => isAddedLine(files, file, n), near);
+  if (line === AMBIGUOUS) return reject('ambiguous evidence');
   if (line === -1) {
     return reject(findEvidenceLine(content, evidence) === -1 ? 'Evidence not found in file' : 'Evidence is not on an added line of the diff');
   }

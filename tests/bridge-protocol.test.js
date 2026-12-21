@@ -55,12 +55,47 @@ describe('bridge MCP protocol', () => {
     assert.equal(s.config.gitlabHost, HOST);
   });
 
+  it('reports the headless claude account without email, ids or paths', async () => {
+    const s = await server.ok('bridge_status');
+    assert.deepEqual(s.claudeAccount, { loggedIn: true, authMethod: 'claude.ai', orgName: 'Synthetic Org' });
+    assert.equal(s.configDir, 'default');
+    assert.doesNotMatch(JSON.stringify(s), /person@example|org-synthetic|uuid-synthetic|synthetic\/home/);
+    const call = env.claudeLog().find((l) => l.argv[0] === 'auth');
+    assert.deepEqual(call.argv, ['auth', 'status']);
+    assert.equal(call.env.CLAUDE_CONFIG_DIR, undefined);
+  });
+
+  it('passes CLAUDE_CONFIG_DIR through and reports only that it is custom', async () => {
+    await server.stop();
+    server = await startServer(env, { CLAUDE_CONFIG_DIR: '/synthetic/custom-profile' });
+    const s = await server.ok('bridge_status');
+    assert.equal(s.configDir, 'custom');
+    assert.doesNotMatch(JSON.stringify(s), /custom-profile/);
+    const call = env.claudeLog().findLast((l) => l.argv[0] === 'auth');
+    assert.equal(call.env.CLAUDE_CONFIG_DIR, '/synthetic/custom-profile');
+    assert.deepEqual(Object.keys(call.env).filter((k) => /token|gitlab|glab|anthropic/i.test(k)), []);
+  });
+
+  it('reports a signed-out claude without failing the status call', async () => {
+    fs.writeFileSync(path.join(env.fake, 'claude-auth.json'), JSON.stringify({ loggedIn: false }));
+    const s = await server.ok('bridge_status');
+    assert.deepEqual(s.claudeAccount, { loggedIn: false, authMethod: '', orgName: '' });
+  });
+
   it('saves config with private permissions', async () => {
     const saved = await server.ok('save_config', { config: { gitlabHost: 'https://gitlab.example.com/', maxDiffKb: 50, extraSkills: ['x'] } });
     assert.equal(saved.gitlabHost, HOST);
     assert.deepEqual(await server.ok('get_config'), saved);
     assert.equal(fs.statSync(env.configDir).mode & 0o777, 0o700);
     assert.equal(fs.statSync(path.join(env.configDir, 'config.json')).mode & 0o777, 0o600);
+  });
+
+  it('saves only an empty host or one glab is signed in to', async () => {
+    const bad = await server.call('save_config', { config: { gitlabHost: 'evil.example.net' } });
+    assert.equal(bad.data.code, 'host_not_signed_in');
+    assert.equal((await server.ok('get_config')).gitlabHost, HOST);
+    assert.equal((await server.ok('save_config', { config: { gitlabHost: '' } })).gitlabHost, '');
+    assert.equal((await server.ok('save_config', { config: { gitlabHost: 'GitLab.Example.com' } })).gitlabHost, HOST);
   });
 
   it('discovers review and humanize skills from the three roots', async () => {

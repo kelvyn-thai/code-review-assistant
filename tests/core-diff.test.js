@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseUnifiedDiff, isAddedLine, findEvidenceLine } from '../src/core/diff.js';
+import { parseUnifiedDiff, isAddedLine, findEvidenceLine, AMBIGUOUS } from '../src/core/diff.js';
 
 const diff = `diff --git a/src/a.ts b/src/a.ts
 index 111..222 100644
@@ -110,6 +110,23 @@ test('findEvidenceLine returns -1 when missing or empty', () => {
 
 test('findEvidenceLine honors an optional line filter', () => {
   const t = 'dup\nmid\ndup\n';
-  assert.equal(findEvidenceLine(t, 'dup'), 1);
   assert.equal(findEvidenceLine(t, 'dup', (n) => n === 3), 3);
+  assert.equal(findEvidenceLine(t, 'dup', (n) => n === 1), 1);
+});
+
+test('findEvidenceLine reports repeated evidence as ambiguous unless the hint lies inside one match', () => {
+  const t = 'dup\nmid\ndup\nmid\ndup\n';
+  assert.equal(findEvidenceLine(t, 'dup'), AMBIGUOUS);
+  assert.equal(findEvidenceLine(t, 'dup', () => true, 4), AMBIGUOUS);
+  assert.equal(findEvidenceLine(t, 'dup', () => true, 99), AMBIGUOUS);
+  assert.equal(findEvidenceLine(t, 'dup', () => true, 3), 3);
+  assert.equal(findEvidenceLine(t, 'dup', (n) => n !== 5, 99), AMBIGUOUS);
+  assert.equal(findEvidenceLine(t, 'dup', (n) => n !== 5 && n !== 1, 99), 3);
+});
+
+test('findEvidenceLine accepts a hint on any line of a multi-line match', () => {
+  const t = 'x\nfoo(\n  a,\n  b,\n)\nx\nfoo(\n  a,\n  b,\n)\n';
+  assert.equal(findEvidenceLine(t, 'foo(\na,\nb,'), AMBIGUOUS);
+  assert.equal(findEvidenceLine(t, 'foo(\na,\nb,', () => true, 9), 7);
+  assert.equal(findEvidenceLine(t, 'foo(\na,\nb,', () => true, 10), AMBIGUOUS);
 });

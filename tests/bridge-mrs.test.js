@@ -21,6 +21,15 @@ describe('resolve_mrs and plan_review', () => {
     assert.equal(env.glabLog().filter((l) => l.argv[0] === 'api').length, 0);
   });
 
+  it('filters to the configured host before deduplicating, whatever the link order', async () => {
+    const foreign = 'https://gitlab.other.example.com/acme/web/-/merge_requests/7';
+    for (const urls of [[foreign, MR_URL], [MR_URL, foreign]]) {
+      const r = await server.ok('resolve_mrs', { urls });
+      assert.deepEqual(r.mrs.map((m) => [m.id, m.host]), [['acme/web!7', HOST]]);
+      assert.deepEqual(r.errors, [{ url: foreign, code: 'wrong_host' }]);
+    }
+  });
+
   it('resolves, dedupes and shapes merge requests', async () => {
     const r = await server.ok('resolve_mrs', { urls: [MR_URL, `${MR_URL}/diffs`, `${MR_URL}#note_1`] });
     assert.equal(r.mrs.length, 1);

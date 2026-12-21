@@ -21,7 +21,7 @@ export function resolveRange(preset, now, custom) {
     const to = parseLocalDate(custom.to, 'to');
     if (to < from) throw new Error('Custom range end must not be before its start');
     to.setDate(to.getDate() + 1);
-    return { oldest: seconds(from), latest: seconds(to) };
+    return { oldest: seconds(from), latest: seconds(to) - 1 };
   }
   const days = PRESET_DAYS[preset];
   if (!days) throw new Error(`Unknown range preset: ${preset}`);

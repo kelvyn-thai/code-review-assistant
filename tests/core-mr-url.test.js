@@ -68,3 +68,14 @@ test('dedupeMrs keeps first occurrence by id', () => {
   const b = { id: 'acme/web!2' };
   assert.deepEqual(dedupeMrs([a, b, { id: 'acme/web!1', title: 'dup' }]), [a, b]);
 });
+
+test('extractMrUrls decodes HTML entities before scanning', () => {
+  assert.deepEqual(extractMrUrls(`see &lt;${base}&gt; and ${base}?a=1&amp;b=2&gt;`), [base]);
+  assert.deepEqual(extractMrUrls(`${base}&gt;`), [base]);
+});
+
+test('dedupeMrs keys on host as well as id', () => {
+  const a = { id: 'acme/web!7', host: 'gitlab.other.example.com' };
+  const b = { id: 'acme/web!7', host: 'gitlab.example.com' };
+  assert.deepEqual(dedupeMrs([a, b, { ...a }]), [a, b]);
+});

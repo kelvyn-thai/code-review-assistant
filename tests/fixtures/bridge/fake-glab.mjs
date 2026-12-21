@@ -26,9 +26,20 @@ for (let i = 1; i < argv.length; i++) {
 }
 log({ method, body: input });
 
-const route = read('routes.json', []).find((r) => (r.method || 'GET') === method && new RegExp(r.path).test(apiPath) && (!r.body || new RegExp(r.body).test(input || '')));
+const routes = read('routes.json', []);
+const route = routes.find((r) => (r.method || 'GET') === method && new RegExp(r.path).test(apiPath) && (!r.body || new RegExp(r.body).test(input || '')));
 if (!route || route.fail) {
   process.stderr.write(route?.err || 'glab: 404 Not Found (HTTP 404)');
   process.exit(1);
 }
-process.stdout.write(typeof route.out === 'string' ? route.out : JSON.stringify(route.out));
+if (route.delayMs) await new Promise((r) => setTimeout(r, route.delayMs));
+let out = route.out;
+if (route.seq) {
+  const counts = read('counts.json', {});
+  const key = String(routes.indexOf(route));
+  const n = counts[key] || 0;
+  counts[key] = n + 1;
+  fs.writeFileSync(path.join(dir, 'counts.json'), JSON.stringify(counts));
+  out = route.seq[Math.min(n, route.seq.length - 1)];
+}
+process.stdout.write(typeof out === 'string' ? out : JSON.stringify(out));

@@ -4,7 +4,9 @@ import path from 'node:path';
 import { BridgeError, runProcess } from './proc.mjs';
 
 const PAGE_SIZE = 100;
-const MAX_PAGES = 50;
+export const MAX_PAGES = 50;
+const API_PATH = /^projects\/[A-Za-z0-9._~%!*'()-]+(\/[A-Za-z0-9._~%!*'()?=&,:@+-]+)*$/;
+const DOT_SEGMENT = /(^|\/)(\.|%2e){1,2}(\/|\?|$)/i;
 const enc = encodeURIComponent;
 
 export const projectApi = ({ projectPath }) => `projects/${enc(projectPath)}`;
@@ -22,16 +24,21 @@ function classify(r) {
 export function createGlab({ bin = process.env.CRA_GLAB_BIN || 'glab', getHost }) {
   const hostArgs = (host) => (host ? ['--hostname', host] : []);
 
+  async function signedInHosts() {
+    const r = await runProcess(bin, ['auth', 'status']);
+    const out = `${r.stdout}\n${r.stderr}`;
+    const hosts = [...out.matchAll(/Logged in to (\S+)/g), ...out.matchAll(/^\s*([a-z0-9][a-z0-9.-]*\.[a-z]{2,})\s*$/gim)].map((m) => m[1].toLowerCase());
+    return [...new Set(hosts)];
+  }
+
   async function resolveHost() {
     const configured = getHost();
     if (configured) return configured;
-    const r = await runProcess(bin, ['auth', 'status']);
-    const m = `${r.stdout}\n${r.stderr}`.match(/Logged in to (\S+)/) || `${r.stdout}\n${r.stderr}`.match(/^\s*([a-z0-9][a-z0-9.-]*\.[a-z]{2,})\s*$/im);
-    return m ? m[1] : '';
+    return (await signedInHosts())[0] || '';
   }
 
   async function get(apiPath, { host, raw = false } = {}) {
-    if (!/^projects\/[^\s]+$/.test(apiPath)) throw new BridgeError('internal', 'Unexpected bridge error');
+    if (typeof apiPath !== 'string' || !API_PATH.test(apiPath) || DOT_SEGMENT.test(apiPath)) throw new BridgeError('internal', 'Unexpected bridge error');
     const r = await runProcess(bin, ['api', ...hostArgs(host), apiPath]);
     if (r.code !== 0) throw classify(r);
     if (raw) return r.stdout;
@@ -83,5 +90,5 @@ export function createGlab({ bin = process.env.CRA_GLAB_BIN || 'glab', getHost }
     return r.code === 0;
   }
 
-  return { resolveHost, get, getAll, postDiscussion, authenticated };
+  return { resolveHost, signedInHosts, get, getAll, postDiscussion, authenticated };
 }

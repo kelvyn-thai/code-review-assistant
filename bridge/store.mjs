@@ -42,10 +42,10 @@ export function createStore(dir = process.env.CRA_CONFIG_DIR || path.join(homedi
       s.drafts = Object.fromEntries(keep.map((d) => [d.draftId, d]));
       write('state.json', s);
     },
-    isPosted: (fp) => Boolean(state().posted[fp]),
-    markPosted(fp, info) {
+    isPosted: (mrId, fp) => Boolean(state().posted[`${mrId}#${fp}`]),
+    markPosted(mrId, fp, info) {
       const s = state();
-      s.posted[fp] = { ...info, at: Date.now() };
+      s.posted[`${mrId}#${fp}`] = { ...info, at: Date.now() };
       write('state.json', s);
     },
   };

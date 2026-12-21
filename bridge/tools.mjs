@@ -1,4 +1,6 @@
 import { checkProfile, MAX_COMMENT } from './review.mjs';
+import { normalizeConfig } from '../src/core/config.js';
+import { neutralizeQuickActions } from '../src/core/post.js';
 import { selectSkills } from '../src/core/skills.js';
 import { BridgeError } from './proc.mjs';
 
@@ -9,11 +11,12 @@ const strs = { type: 'array', items: str };
 export function createTools({ version, store, glab, claude, mrs, review, publisher, discover }) {
   const tools = {
     bridge_status: {
-      description: 'Bridge version, glab sign-in, GitLab host, claude availability and config.',
+      description: 'Bridge version, glab sign-in, GitLab host, claude availability, the claude account headless runs use, and config.',
       inputSchema: obj(),
       run: async () => ({
         version, glabAuthenticated: await glab.authenticated(), gitlabHost: await glab.resolveHost(),
-        claudeAvailable: await claude.available(), config: store.getConfig(),
+        claudeAvailable: await claude.available(), claudeAccount: await claude.account(),
+        configDir: process.env.CLAUDE_CONFIG_DIR ? 'custom' : 'default', config: store.getConfig(),
       }),
     },
     get_config: { description: 'Read the saved configuration.', inputSchema: obj(), run: async () => store.getConfig() },
@@ -22,6 +25,8 @@ export function createTools({ version, store, glab, claude, mrs, review, publish
       inputSchema: obj({ config: { type: 'object' } }, ['config']),
       run: async ({ config }) => {
         if (!config || typeof config !== 'object') throw new BridgeError('invalid_argument', 'config is required');
+        const { gitlabHost } = normalizeConfig(config);
+        if (gitlabHost && !(await glab.signedInHosts()).includes(gitlabHost)) throw new BridgeError('host_not_signed_in', 'glab is not signed in to that GitLab host');
         return store.saveConfig(config);
       },
     },
@@ -73,7 +78,7 @@ export function createTools({ version, store, glab, claude, mrs, review, publish
         }
         for (const e of edits) {
           const f = draft.findings.find((x) => x.id === e.findingId);
-          if (e.comment !== undefined) f.comment = e.comment.trim();
+          if (e.comment !== undefined) f.comment = neutralizeQuickActions(e.comment.trim());
           if (e.included !== undefined) f.included = e.included;
         }
         store.saveDraft(draft);

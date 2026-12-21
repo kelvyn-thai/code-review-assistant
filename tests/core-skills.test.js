@@ -26,9 +26,34 @@ test('PROFILES exposes the frontend profile', () => {
   assert.ok(PROFILES.frontend);
 });
 
-test('code-quality and frontend-engineering are always selected', () => {
-  const r = run(['README.md']);
-  assert.deepEqual(names(r), ['review-codes-code-quality', 'review-codes-frontend-engineering']);
+test('code-quality runs for any changed source file, frontend-engineering only for frontend files', () => {
+  assert.deepEqual(names(run(['src/a.tsx'])), ['review-codes-code-quality', 'review-codes-frontend-engineering']);
+  assert.deepEqual(names(run(['scripts/build.py'])), ['review-codes-code-quality']);
+  assert.deepEqual(names(run(['server/main.go', 'Makefile'])), ['review-codes-code-quality']);
+});
+
+test('frontend-engineering triggers on frontend extensions and on json under frontend paths', () => {
+  const id = 'review-codes-frontend-engineering';
+  for (const p of ['a.ts', 'a.tsx', 'a.js', 'a.jsx', 'a.mjs', 'a.cjs', 'a.css', 'a.scss', 'a.less', 'a.vue', 'a.svelte', 'a.html', 'src/data/x.json', 'app/x.json', 'pages/x.json', 'src/components/x.json', 'src/hooks/x.json']) {
+    assert.ok(names(run([p])).includes(id), p);
+  }
+  for (const p of ['config/x.json', 'tsconfig.json', 'server/x.py']) assert.ok(!names(run([p])).includes(id), p);
+});
+
+test('a docs-only change selects nothing and says why', () => {
+  for (const paths of [['README.md'], ['docs/a.mdx', 'notes.txt', 'img/logo.PNG', 'a.svg', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'Cargo.lock']]) {
+    const r = run(paths, { diffText: '+useEffect' });
+    assert.deepEqual(r.selected, []);
+    assert.deepEqual(r.skipped, [{ skill: 'all review skills', reason: 'no source files changed' }]);
+  }
+});
+
+test('one source file among docs restores the source rules', () => {
+  assert.deepEqual(names(run(['README.md', 'src/a.ts'])), ['review-codes-code-quality', 'review-codes-frontend-engineering']);
+});
+
+test('a docs-only change still honors extra skills', () => {
+  assert.deepEqual(names(run(['README.md'], { extra: ['review-codes-comments'] })), ['review-codes-comments']);
 });
 
 test('every selected item has a human reason', () => {
@@ -86,7 +111,7 @@ test('comments, feature-qa and casl are never auto-selected', () => {
 });
 
 test('extra adds those skills with a reason', () => {
-  const r = run(['README.md'], { extra: ['review-codes-comments'] });
+  const r = run(['src/a.ts'], { extra: ['review-codes-comments'] });
   const c = r.selected.find((s) => s.skill === 'review-codes-comments');
   assert.ok(c && /extra|requested|configured/i.test(c.reason));
 });
@@ -122,6 +147,6 @@ test('unknown profile throws', () => {
 });
 
 test('no duplicates when extra repeats an auto skill', () => {
-  const r = run(['README.md'], { extra: ['review-codes-code-quality'] });
+  const r = run(['src/a.ts'], { extra: ['review-codes-code-quality'] });
   assert.equal(names(r).filter((n) => n === 'review-codes-code-quality').length, 1);
 });

@@ -19,14 +19,20 @@ test('accepts a timestamp for now', () => {
   assert.equal(resolveRange('today', now.getTime()).latest, nowSec);
 });
 
-test('custom range makes the end date inclusive', () => {
+test('custom range ends on the last second of the end day', () => {
   const r = resolveRange('custom', now, { from: '2026-12-01', to: '2026-12-03' });
-  assert.deepEqual(r, { oldest: local(2026, 12, 1), latest: local(2026, 12, 4) });
+  assert.deepEqual(r, { oldest: local(2026, 12, 1), latest: local(2026, 12, 4) - 1 });
 });
 
-test('custom single day', () => {
+test('custom single day spans its first to its last second', () => {
   const r = resolveRange('custom', now, { from: '2026-12-31', to: '2026-12-31' });
-  assert.deepEqual(r, { oldest: local(2026, 12, 31), latest: local(2027, 1, 1) });
+  assert.deepEqual(r, { oldest: local(2026, 12, 31), latest: local(2027, 1, 1) - 1 });
+});
+
+test('presets and custom ranges share an inclusive latest bound', () => {
+  const custom = resolveRange('custom', now, { from: '2026-12-21', to: '2026-12-21' });
+  assert.ok(custom.latest >= resolveRange('today', now).latest);
+  assert.equal(custom.latest - custom.oldest, 86_399);
 });
 
 test('invalid input throws a clear error', () => {

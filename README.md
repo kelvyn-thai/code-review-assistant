@@ -50,9 +50,21 @@ Configuration is yours alone: the bridge keeps it in `~/.config/code-review-assi
 
 ## Status
 
-Version 0.1.0. Verified with automated tests, a fake-runtime demo in a real browser and a live read-only check of the bridge. The live Artifact path (`host:cra-bridge`, the Slack tool shapes) still needs a person to run [docs/uat.md](docs/uat.md); until then it is unverified.
+Version 0.1.0. Verified with automated tests and a fake-runtime demo in a real browser. The bridge was started once against a real `glab` and `claude` for a read-only status check; no real merge request was reviewed or posted to. The live Artifact path (`host:cra-bridge`, the Slack tool shapes) still needs a person to run [docs/uat.md](docs/uat.md); until then it is unverified.
 
 A push to this repository does not change a published Artifact. Update the Artifact in place with the files from `dist/`.
+
+## Limits
+
+- Slack thread replies are not read, only channel messages. Reading stops after a fixed number of pages and the page says so.
+- Findings must sit on changed lines. Comments about deleted code or missing files are not produced in v0.1.0.
+- Comments are posted as discussions on the merge request. GitLab quick actions in comment text (lines starting with `/`) are neutralised before posting.
+
+Not affiliated with or endorsed by Anthropic, Slack or GitLab. Product names belong to their owners.
+
+## Security reports
+
+See [SECURITY.md](SECURITY.md).
 
 ## License
 

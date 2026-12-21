@@ -27,7 +27,8 @@ export function parseMrUrl(url) {
 export function extractMrUrls(text, { host } = {}) {
   if (typeof text !== 'string') return [];
   const urls = [];
-  for (const [candidate] of text.matchAll(URL_CANDIDATE)) {
+  const decoded = text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+  for (const [candidate] of decoded.matchAll(URL_CANDIDATE)) {
     const mr = parseMrUrl(candidate.replace(TRAILING_PUNCTUATION, ''));
     if (!mr || (host && mr.host !== host)) continue;
     if (!urls.includes(mr.url)) urls.push(mr.url);
@@ -37,5 +38,5 @@ export function extractMrUrls(text, { host } = {}) {
 
 export function dedupeMrs(mrs) {
   const seen = new Set();
-  return mrs.filter((mr) => !seen.has(mr.id) && seen.add(mr.id));
+  return mrs.filter((mr) => !seen.has(`${mr.host}|${mr.id}`) && seen.add(`${mr.host}|${mr.id}`));
 }

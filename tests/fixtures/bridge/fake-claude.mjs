@@ -8,10 +8,18 @@ if (argv[0] === '--version') {
   process.exit(0);
 }
 
-const walk = (d, base = d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name), base) : [path.relative(base, path.join(d, e.name))]));
+if (argv[0] === 'auth') {
+  fs.appendFileSync(path.join(dir, 'claude.log'), `${JSON.stringify({ argv, env: process.env, cwd: process.cwd(), prompt: '', files: [] })}\n`);
+  let auth = { loggedIn: true, authMethod: 'claude.ai', orgName: 'Synthetic Org', email: 'person@example.com', orgId: 'org-synthetic-1', configDirectory: '/synthetic/home/.claude', storedLoginOrganizationUuid: 'uuid-synthetic-1' };
+  try { auth = JSON.parse(fs.readFileSync(path.join(dir, 'claude-auth.json'), 'utf8')); } catch {}
+  process.stdout.write(`${JSON.stringify(auth, null, 2)}\n`);
+  process.exit(0);
+}
+
+const walk = (d, base = d) => !fs.existsSync(d) ? [] : fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name), base) : [path.relative(base, path.join(d, e.name))]));
 let prompt = '';
 for await (const chunk of process.stdin) prompt += chunk;
-fs.appendFileSync(path.join(dir, 'claude.log'), `${JSON.stringify({ argv, env: process.env, cwd: process.cwd(), prompt, files: walk(process.cwd()) })}\n`);
+fs.appendFileSync(path.join(dir, 'claude.log'), `${JSON.stringify({ argv, env: process.env, cwd: process.cwd(), prompt, files: walk(process.cwd()), repoFiles: walk(path.join(path.dirname(process.cwd()), 'repo')) })}\n`);
 
 const script = JSON.parse(fs.readFileSync(path.join(dir, 'claude.json'), 'utf8')).find((r) => prompt.includes(r.when));
 if (!script) {

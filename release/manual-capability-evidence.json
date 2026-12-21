@@ -1,11 +1,22 @@
 {
   "connector-passthrough": {
-    "by": "starter template",
-    "verified": "2026-12-18",
-    "method": "Reviewed src/adapters/connector.js: it forwards the caller's arguments to the runtime and names no server or tool itself. Every literal connector call elsewhere in src/ is checked at its call site.",
-    "evidence": "tests/adapters-connector.test.js",
+    "by": "this repository's page tests",
+    "verified": "2026-12-21",
+    "method": "src/adapters/connector.js forwards the caller's server, tool and input to the runtime and names none itself. Every dynamic call path was exercised against the demo runtime: the Slack adapter (src/adapters/slack.js) and the bridge client (src/adapters/bridge.js) are the only callers, and the page flow runs find, select, plan, review, save and post through connectorCaller. Literal calls elsewhere in src/ are checked at their call sites.",
+    "evidence": "tests/page-main.test.js",
     "uses": [
-      "mcp:Slack/slack_read_channel"
+      "mcp:Slack/slack_search_channels",
+      "mcp:Slack/slack_read_channel",
+      "mcp:host:cra-bridge/bridge_status",
+      "mcp:host:cra-bridge/get_config",
+      "mcp:host:cra-bridge/save_config",
+      "mcp:host:cra-bridge/resolve_mrs",
+      "mcp:host:cra-bridge/discover_skills",
+      "mcp:host:cra-bridge/plan_review",
+      "mcp:host:cra-bridge/review_start",
+      "mcp:host:cra-bridge/review_status",
+      "mcp:host:cra-bridge/save_draft",
+      "mcp:host:cra-bridge/post_draft"
     ]
   }
 }

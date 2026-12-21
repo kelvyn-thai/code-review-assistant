@@ -99,15 +99,20 @@ export function isAddedLine(files, path, line) {
 
 const normalize = (s) => s.replace(/\s+/g, ' ').trim();
 
-export function findEvidenceLine(fileText, evidence, accept = () => true) {
+export const AMBIGUOUS = -2;
+
+export function findEvidenceLine(fileText, evidence, accept = () => true, nearLine = Number.NaN) {
   const wanted = String(evidence ?? '').split('\n').map(normalize).filter(Boolean);
   if (!wanted.length) return -1;
   const lines = String(fileText ?? '')
     .split('\n')
     .map((text, i) => ({ text: normalize(text), number: i + 1 }))
     .filter((l) => l.text);
+  const spans = [];
   for (let i = 0; i + wanted.length <= lines.length; i++) {
-    if (wanted.every((w, k) => lines[i + k].text.includes(w)) && accept(lines[i].number)) return lines[i].number;
+    const start = lines[i].number;
+    if (wanted.every((w, k) => lines[i + k].text.includes(w)) && accept(start)) spans.push({ start, end: lines[i + wanted.length - 1].number });
   }
-  return -1;
+  if (spans.length <= 1) return spans.length ? spans[0].start : -1;
+  return spans.find((s) => nearLine >= s.start && nearLine <= s.end)?.start ?? AMBIGUOUS;
 }

@@ -23,7 +23,7 @@ Mark each as PASS, FAIL or NOT RUN. Record the Claude app version and the date.
 | 5 | Filter by assignee | List narrows to that assignee |
 | 6 | Select a merge request | Review skills list with a reason per skill |
 | 7 | Run review on a small merge request in the throwaway project | Findings with file and line on changed lines, evidence shown, no unrelated issues |
-| 8 | Edit one comment, exclude another | Edits kept after reload of the draft; excluded one not postable |
+| 8 | Edit one comment, exclude another | Edits are saved to the bridge when the comment loses focus and again just before posting; the excluded one is not postable. A blank comment blocks Post and is marked |
 | 9 | Copy comments | Clipboard has the included comments |
 | 10 | Post: cancel at the confirm dialog | Nothing posted |
 | 11 | Post: confirm | One inline and one merge-request-level comment appear in GitLab with a hidden marker; merge request not approved or merged |

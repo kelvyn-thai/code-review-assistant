@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { useDocument, renderList, renderDetail, renderConfirm, renderBanner, updateCounts, h } from '../src/app/view.js';
-import { newSession, initialSelection } from '../src/app/state.js';
+import { useDocument, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, renderBanner, updateCounts, h } from '../src/app/view.js';
+import { newSession, initialSelection, REPO_URL } from '../src/app/state.js';
 
 // Minimal DOM double: enough to run the real render functions without a browser or a new dependency.
 class Node {
@@ -21,8 +21,8 @@ useDocument(fakeDoc);
 
 const mr = { id: 'acme/dashboard!1537', iid: 1537, projectPath: 'acme/dashboard', title: 'Exclude tooling from test discovery', author: 'Dana Reyes', assignees: ['Sam Okoye'], sourceBranch: 'chore/x', targetBranch: 'main', state: 'opened', draft: false, url: 'https://gitlab.example.com/acme/dashboard/-/merge_requests/1537' };
 const findings = [
-  { id: 'f1', severity: 'Major', file: 'src/config.ts', line: 28, inline: true, comment: 'Fix <b>this</b>', evidence: 'ev1' },
-  { id: 'f2', severity: 'Suggestion', file: '', line: 0, inline: false, comment: 'Nit', evidence: 'ev2' },
+  { id: 'f1', severity: 'Major', file: 'src/config.ts', line: 28, inline: true, issue: 'Glob matches tooling', recommendation: 'Exclude tools', comment: 'Fix <b>this</b>', evidence: 'ev1' },
+  { id: 'f2', severity: 'Suggestion', file: '', line: 0, inline: false, issue: 'Name the constant', comment: 'Nit', evidence: 'ev2' },
 ];
 const draftSession = () => {
   const s = newSession();
@@ -85,7 +85,7 @@ test('posted findings are locked and show per-comment results', () => {
   assert.match(root.textContent, /Failed: bad position/);
   assert.match(root.textContent, /Posted as MR comment/);
   const boxes = root.find((n) => n.tag === 'input');
-  assert.equal(boxes.find((b) => b.attrs['aria-label'].includes('MR comment')).disabled, true);
+  assert.equal(boxes.find((b) => b.attrs['aria-label'] === 'Include Suggestion: Name the constant').disabled, true);
 });
 
 test('running state shows progress and disables the run button; error state offers a re-run on head change', () => {
@@ -116,9 +116,10 @@ test('confirm dialog names the MR, the count and split, and says nothing is appr
 
 test('bridge offline banner shows start steps and a README link', () => {
   const root = new Node('div');
-  renderBanner(root, [{ id: 'bridge', title: 'Bridge offline', message: 'm', steps: [{ text: 'Run', code: 'node bridge/server.mjs' }], readme: true, retry: 'Check again' }], handlers);
+  renderBanner(root, [{ id: 'bridge', title: 'Bridge offline', message: 'm', steps: [{ text: 'Run', code: 'node bridge/server.mjs' }], repo: true, retry: 'Check again' }], handlers);
   assert.match(root.textContent, /node bridge\/server\.mjs/);
-  assert.equal(root.find((n) => n.tag === 'a')[0].attrs.href, 'README.md');
+  assert.equal(root.find((n) => n.tag === 'a')[0].attrs.href, REPO_URL);
+  assert.doesNotMatch(root.textContent, /README/);
   renderBanner(root, [], handlers);
   assert.equal(root.hidden, true);
 });
@@ -127,4 +128,90 @@ test('h never uses markup parsing: no innerHTML is touched', () => {
   const el = h('p', { text: '<img src=x onerror=alert(1)>' });
   assert.equal(el.textContent, '<img src=x onerror=alert(1)>');
   assert.equal(el.innerHTML, undefined);
+});
+
+const detailOf = (session, ui = {}) => {
+  const root = new Node('section');
+  const refs = renderDetail(root, { mr, session, profiles, profile: 'frontend', ui }, handlers);
+  return { root, refs };
+};
+
+test('each finding shows labeled issue, recommendation and evidence, and the MR URL is visible text', () => {
+  const { root } = detailOf(draftSession());
+  for (const part of ['Issue: Glob matches tooling', 'Recommendation: Exclude tools', 'Evidence:', 'gitlab.example.com/acme/dashboard!1537']) assert.ok(root.textContent.includes(part), part);
+  assert.equal(root.find((n) => n.tag === 'a' && n.attrs.href === mr.url && n.textContent === 'gitlab.example.com/acme/dashboard!1537').length, 1);
+  assert.doesNotMatch(root.textContent, /Possible duplicate/);
+});
+
+test('evidence stays open across re-renders for findings the user opened', () => {
+  const ui = { openEvidence: new Set(['f1']) };
+  const { root } = detailOf(draftSession(), ui);
+  const open = root.find((n) => n.tag === 'details' && n.className === 'evidence').map((d) => Boolean(d.open));
+  assert.deepEqual(open, [true, false]);
+});
+
+test('checkbox and textarea are named by severity and issue, not by "MR comment"', () => {
+  const { root } = detailOf(draftSession());
+  const labels = root.find((n) => n.attrs['aria-label']).map((n) => n.attrs['aria-label']);
+  assert.ok(labels.includes('Include Major: Glob matches tooling'));
+  assert.ok(labels.includes('Comment for Suggestion: Name the constant'));
+  assert.ok(!labels.some((l) => l.includes('on MR comment')));
+});
+
+test('a blank selected comment blocks Post, is marked and unblocks once fixed; the limit stays visible', () => {
+  const s = draftSession();
+  const { root, refs } = detailOf(s);
+  assert.match(root.textContent, /15 of 4000 characters/);
+  s.draft.findings[0].comment = '  ';
+  updateCounts(refs, s);
+  assert.equal(refs.post.disabled, true);
+  assert.match(root.textContent, /cannot be empty/);
+  assert.equal(root.find((n) => n.tag === 'textarea')[0].attrs['aria-invalid'], 'true');
+  s.draft.findings[0].comment = 'ok';
+  updateCounts(refs, s);
+  assert.equal(refs.post.disabled, false);
+});
+
+test('a post failure shows a posting message with Retry post, keeps Post enabled and never offers Try again', () => {
+  const s = draftSession();
+  s.postError = { kind: 'post_error', step: 'post', message: 'Posting did not finish.', detail: 'boom' };
+  const calls = [];
+  const root = new Node('section');
+  const refs = renderDetail(root, { mr, session: s, profiles, profile: 'frontend', ui: {} }, { ...handlers, onRetryPost: () => calls.push('retry') });
+  assert.match(root.textContent, /Posting problem/);
+  assert.doesNotMatch(root.textContent, /Review problem|Try again/);
+  assert.equal(refs.post.disabled, false);
+  root.find((n) => n.tag === 'button' && n.textContent === 'Retry post')[0].click();
+  assert.deepEqual(calls, ['retry']);
+  s.postError = { kind: 'head_changed', message: 'new commits' };
+  const again = detailOf(s);
+  assert.match(again.root.textContent, /Re-run review on the new commit/);
+  assert.equal(again.refs.post.disabled, true);
+});
+
+test('the list shows Needs retry after a review error', () => {
+  const root = new Node('ul');
+  const s = newSession();
+  s.error = { kind: 'review_error', message: 'x' };
+  renderList(root, { mrs: [mr], visible: [mr], selectedId: null, checked: new Set(), sessions: new Map([[mr.id, s]]) }, handlers);
+  assert.match(root.textContent, /Needs retry/);
+});
+
+test('the ask dialog names the action and the settings dialog offers extra skills and reset', () => {
+  const dialog = new Node('dialog');
+  renderAsk(dialog, { title: 'Run the review again?', text: 'Replaces the draft.', confirm: 'Run review again' }, handlers);
+  for (const part of ['Run the review again?', 'Replaces the draft.', 'Cancel', 'Run review again']) assert.ok(dialog.textContent.includes(part), part);
+  const settings = new Node('dialog');
+  const refs = renderSettings(settings, { status: null, offline: false, config: { extraSkills: ['b'] }, profiles, ranges: [{ value: '3d', label: 'Last 3 days' }], reviewSkills: [{ name: 'a' }, { name: 'b' }], canReset: true }, handlers);
+  assert.deepEqual(refs.extras.map((c) => [c.value, Boolean(c.checked)]), [['a', false], ['b', true]]);
+  assert.ok(settings.textContent.includes('Reset my preferences'));
+});
+
+test('Run review is disabled with the reason shown when no review skill applies to the change', () => {
+  const s = newSession();
+  s.planned = { selected: [], skipped: [{ skill: 'all review skills', reason: 'no source files changed' }] };
+  const root = new Node('div');
+  const refs = renderDetail(root, { mr, session: s, profiles, profile: 'frontend', ui: {} }, handlers);
+  assert.equal(refs.run.attrs.disabled ?? refs.run.disabled, true);
+  assert.match(root.textContent, /no source files changed/);
 });
