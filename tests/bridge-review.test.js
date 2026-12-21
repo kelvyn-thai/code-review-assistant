@@ -121,6 +121,19 @@ describe('review job', () => {
     assert.deepEqual(extra.files.sort(), ['.claude/skills/review-codes-agents-only/SKILL.md', '.claude/skills/review-codes-agents-only/references/rules.md']);
   });
 
+  it('does not copy symlinks nested inside a skill folder', async () => {
+    const outside = path.join(env.root, 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'note.txt'), 'synthetic outside file\n');
+    const skill = path.join(env.home, '.claude', 'skills', 'review-codes-code-quality');
+    fs.symlinkSync(outside, path.join(skill, 'linked'));
+    env.setClaude(script());
+    const done = await review();
+    assert.equal(done.state, 'done', JSON.stringify(done));
+    const run = env.claudeLog().find((l) => l.prompt.includes('with skill "review-codes-code-quality"'));
+    assert.deepEqual(run.files, ['.claude/skills/review-codes-code-quality/SKILL.md']);
+  });
+
   it('rejects skill names that could escape the run folder before copying anything', async () => {
     const dir = fs.mkdtempSync(path.join(env.root, 'run-'));
     const located = [];

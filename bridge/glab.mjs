@@ -66,18 +66,14 @@ export function createGlab({ bin = process.env.CRA_GLAB_BIN || 'glab', getHost }
   }
 
   // Fixed path: the signed-in user's name decides whose notes may suppress a finding as a duplicate.
-  const users = new Map();
+  // Not cached: the active glab account can change while the bridge keeps running.
   async function currentUser(host) {
-    if (!users.has(host)) {
-      const r = await runProcess(bin, ['api', ...hostArgs(host), 'user']);
-      let name = '';
-      try {
-        name = r.code === 0 ? String(JSON.parse(r.stdout).username ?? '') : '';
-      } catch {}
-      if (!name) return '';
-      users.set(host, name);
+    const r = await runProcess(bin, ['api', ...hostArgs(host), 'user']);
+    try {
+      return r.code === 0 ? String(JSON.parse(r.stdout).username ?? '') : '';
+    } catch {
+      return '';
     }
-    return users.get(host);
   }
 
   // The only write call the bridge can make.

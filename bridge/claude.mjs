@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { cpSync, lstatSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { BridgeError, runProcess } from './proc.mjs';
@@ -44,7 +44,7 @@ export function createClaude({ bin = process.env.CRA_CLAUDE_BIN || 'claude', loc
       for (const name of wanted) {
         const from = SKILL_NAME.test(name) ? locate(name) : null;
         if (!from) throw new BridgeError('skill_not_found', 'A required review skill could not be found on this machine');
-        cpSync(from, path.join(cwd, '.claude', 'skills', name), { recursive: true, dereference: true });
+        cpSync(realpathSync(from), path.join(cwd, '.claude', 'skills', name), { recursive: true, filter: (src) => !lstatSync(src).isSymbolicLink() });
       }
       const home = process.env.HOME || homedir();
       const denied = [path.join(home, '.config'), path.join(home, '.ssh'), process.env.CLAUDE_CONFIG_DIR || path.join(home, '.claude')].map((d) => `Read(/${d}/**)`);

@@ -169,8 +169,7 @@ async function runReview(id) {
   say('manual-msg', '');
   renderAll();
   try {
-    const skills = s.planned?.selected?.map((x) => x.skill);
-    const { jobId } = await viaBridge(() => bridge.reviewStart(id, app.profile, skills));
+    const { jobId } = await viaBridge(() => bridge.reviewStart(id, app.profile));
     const result = await pollReview(bridge, jobId, { onStage: (stage) => { s.stage = stage; if (app.selectedId === id && app.refs.stage) app.refs.stage.textContent = stageLabel(stage); } });
     s.draft = result;
     s.error = null;
