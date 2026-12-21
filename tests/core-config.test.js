@@ -45,6 +45,10 @@ test('bad range and profile fall back to defaults', () => {
   assert.equal(normalizeConfig({ defaultRange: 'custom' }).defaultRange, DEFAULT_CONFIG.defaultRange);
 });
 
+test('prototype keys are not profiles', () => {
+  for (const defaultProfile of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) assert.equal(normalizeConfig({ defaultProfile }).defaultProfile, DEFAULT_CONFIG.defaultProfile, defaultProfile);
+});
+
 test('numbers are clamped and non-numbers fall back', () => {
   assert.equal(normalizeConfig({ maxDiffKb: 1 }).maxDiffKb, 10);
   assert.equal(normalizeConfig({ maxDiffKb: 999999 }).maxDiffKb, 2000);

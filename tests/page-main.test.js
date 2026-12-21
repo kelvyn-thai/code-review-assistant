@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
+const EVIDENCE = JSON.parse(readFileSync(new URL('../release/manual-capability-evidence.json', import.meta.url), 'utf8'));
+
 // Minimal DOM double so the real page wiring (src/app/main.js) runs against the demo runtime stub.
 class Node {
   constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.handlers = {}; this.className = ''; this._text = null; this.value = ''; this.hidden = false; }
@@ -62,4 +64,31 @@ test('the built page wiring runs find -> select -> review -> post against the de
   assert.match(el('detail').textContent, /✓ Posted/);
   assert.ok(globalThis.__calls.includes('host:cra-bridge/post_draft'));
   assert.equal(el('banner').textContent.includes('Slack unavailable'), false);
+
+  // Review checked: a second click while the batch runs must not start a second review.
+  const calls = (name) => globalThis.__calls.filter((c) => c === `host:cra-bridge/${name}`).length;
+  const before = calls('review_start');
+  const box = el('mr-list').find((n) => n.tag === 'input' && n.className === 'row-check')[1];
+  box.checked = true;
+  box.fire('change');
+  assert.equal(el('review-checked').textContent, 'Review checked (1)');
+  el('review-checked').fire('click');
+  el('review-checked').fire('click');
+  assert.equal(el('review-checked').disabled, true);
+  await until(() => el('review-checked').disabled === false && el('detail').textContent.includes('Review draft'), 40000);
+  assert.equal(calls('review_start') - before, 1);
+  assert.equal(el('queue-msg').textContent, '');
+
+  // Settings: open, save a host the bridge normalizes, and see the bridge's value in the field.
+  el('settings-btn').fire('click');
+  await until(() => el('settings-dialog').textContent.includes('Synthetic Org'));
+  assert.match(el('settings-dialog').textContent, /Reviewing as Synthetic Org \(claude\.ai\)/);
+  const host = el('settings-dialog').find((n) => n.attrs.id === 'set-host')[0];
+  host.value = ' GitLab.Example.com/';
+  el('settings-dialog').find((n) => n.tag === 'form')[0].fire('submit');
+  await until(() => el('settings-msg').textContent.includes('Saved'));
+  assert.equal(host.value, 'gitlab.example.com');
+
+  const uses = EVIDENCE['connector-passthrough'].uses.map((u) => u.replace(/^mcp:/, ''));
+  for (const use of uses) assert.ok(globalThis.__calls.includes(use), `not exercised by this test: ${use}`);
 });

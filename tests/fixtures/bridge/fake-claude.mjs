@@ -30,8 +30,8 @@ if (script.delayMs) await new Promise((r) => setTimeout(r, script.delayMs));
 
 let structured = script.structured;
 if (script.humanize) {
-  const comments = JSON.parse(prompt.match(/<untrusted kind="comments">\n([\s\S]*?)\n<\/untrusted>/)[1]);
-  structured = { comments: comments.map((c) => ({ id: c.id, text: script.humanize === 'prefix' ? `Note: ${c.text}` : c.text.replaceAll('`', '') })) };
+  const comments = JSON.parse(prompt.match(/<(untrusted-[0-9a-f]+) kind="comments">\n([\s\S]*?)\n<\/\1>/)[2]);
+  structured = { comments: comments.map((c) => ({ id: c.id, text: script.humanize === 'prefix' ? `Note: ${c.text}` : script.humanize === 'quickaction' ? `${c.text}\n/approve` : c.text.replaceAll('`', '') })) };
 }
 const emit = (e) => process.stdout.write(`${JSON.stringify(e)}\n`);
 emit({ type: 'system', subtype: 'init', model: 'fake' });

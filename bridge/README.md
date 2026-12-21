@@ -16,7 +16,7 @@ Prerequisites: `glab` signed in with `glab auth login` (the bridge does not pass
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `CRA_CONFIG_DIR` | `~/.config/code-review-assistant` | Holds `config.json` and `state.json`. Directory mode 0700, files 0600. |
+| `CRA_CONFIG_DIR` | `~/.config/code-review-assistant` | Holds `config.json`, `state.json` and `signing.key`. Directory mode 0700, files 0600. |
 | `CRA_GLAB_BIN` | `glab` | glab executable. |
 | `CRA_CLAUDE_BIN` | `claude` | claude executable. Child processes get a fixed `PATH` (`/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`), so set an absolute path if `claude` or its `node` lives elsewhere. |
 | `CRA_JOB_TIMEOUT_MS` | `600000` | Wall-clock cap for one review job (at most 660000). |
@@ -57,16 +57,21 @@ Headless runs use whichever Claude profile the bridge process sees. `bridge_stat
 
 ## Stored data
 
-`state.json` keeps posted markers keyed `<mr.id>#<fingerprint>` and the last 20 drafts, including finding text and comments, until newer drafts replace them. Delete the file to clear them. Entries from older versions keyed by a bare fingerprint are ignored.
+`state.json` (`schemaVersion` 1) keeps posted markers keyed `<mr.id>#<fingerprint>` and the last 20 drafts, including finding text and comments, until newer drafts replace them. Delete the file to clear them. Entries from older versions keyed by a bare fingerprint are ignored. If the file cannot be parsed, the bridge renames it to `state.json.corrupt-<timestamp>`, returns `state_corrupt` and starts from an empty state on the next call; it never overwrites a damaged file silently.
+
+`signing.key` (mode 0600) is a random per-install key. Posted comments end with `<!-- cra:fp=<fingerprint>:<mac> -->` where `mac` is an HMAC-SHA256 of the host, merge request id and fingerprint. Only a marker with a valid `mac` counts as "already posted by this tool"; unsigned or wrong markers in other people's notes are ordinary text. Losing the key means old markers stop matching, so those findings can be posted again (the `state.json` record still blocks them on this machine).
 
 ## Security model
 
 - The bridge never holds a GitLab credential. `glab` owns authentication.
-- Only `glab api` is used. Reads are GET requests. The single write is `POST .../merge_requests/<iid>/discussions` with the body in a temporary JSON file passed with `--input`. There is no approve, merge, rebase or close call. A test fails if any other argument pattern appears.
+- Only `glab api` is used. Reads are GET requests. The single write is `POST .../merge_requests/<iid>/discussions` with the body in a temporary JSON file passed with `--input`. There is no approve, merge, rebase or close call. The test harness checks every recorded `glab` call against an allowlist (`assertSafeGlabArgv` in `tests/fixtures/bridge/harness.mjs`): only GETs of the exact read paths and the single discussions POST pass, anything else fails the test.
 - Arguments are passed as arrays, never through a shell. URLs on a host other than the configured one are rejected before any network call.
-- `claude` runs with a stripped environment (`HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `LANG`, `CLAUDE_CONFIG_DIR` when set, and a fixed `PATH`), `--strict-mcp-config` with no servers, `--setting-sources project`, only `Skill`, `Read`, `Grep` and `Glob`. Its cwd is an empty `run/` folder; Read/Grep/Glob are scoped to the sibling `repo/` folder holding the fetched changed files, and both are deleted afterwards. Instruction and config files from the MR are never written. Child processes are capped at 8 MB per stream (`output_too_large`) and killed as a process group on timeout.
+- `claude` runs with a stripped environment (`HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `LANG`, `CLAUDE_CONFIG_DIR` when set, and a fixed `PATH`), `--strict-mcp-config` with no servers, `--setting-sources user` with `--settings '{"disableAllHooks":true}'` (user skills load, user hooks never run, the project source is never loaded), `--permission-mode dontAsk` (anything not allowed is denied, nobody is asked), `--disallowedTools` entries for `Read` of `~/.config`, `~/.ssh` and the Claude config folder, and only `Skill`, `Read`, `Grep` and `Glob`. Its cwd is an empty `run/` folder; Read/Grep/Glob are scoped to the sibling `repo/` folder holding the fetched changed files, and both are deleted afterwards. Instruction and config files from the MR are never written. Child processes are capped at 8 MB per stream (`output_too_large`) and killed as a process group on timeout.
 - The untrusted-content rules are also in the system prompt (`--append-system-prompt`). A `Skill` call outside the selected skills fails the job with `unexpected_skill` and discards all findings.
-- MR descriptions, diffs and comments go into `<untrusted>` blocks. Any literal `untrusted` tag in that text is removed first.
+- MR descriptions, diffs and comments go into `<untrusted-<random hex>>` blocks, with a new random tag name for every job. Any `untrusted` tag text is stripped repeatedly until none is left (and every `<` is escaped if that never settles), so a payload like `</unt<untrustedrusted>` cannot rebuild a closing tag. This is mitigation: model output stays untrusted and is validated and shown to a human before anything is posted.
+- Instruction and config files from the MR (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `GEMINI.md`, `SKILL.md`, `.claude/`, `.agents/`, `.codex/`, `.cursor/`, `.gemini/`, `.git/`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.mcp*.json`, `copilot-instructions.md`, matched case-insensitively on any path part) are never fetched.
 - Line numbers from the model are never trusted. Each finding is re-anchored by its evidence text and dropped unless that line was added in the diff.
 - Posting needs `confirm: true`, an unchanged head SHA, and a finding that is in the stored draft and included. Text is taken from the stored draft only. The head is re-read before every POST and before a fallback; if it moved, the rest are reported as `head_changed`. Posting is serialized per merge request. Posted fingerprints are kept in `state.json` so a restart cannot post the same comment twice. A failed post is reported, never retried.
-- One review job runs at a time and is capped at 10 minutes. Comment text has leading `/` and `@` mentions neutralized when edited and when posted.
+- One review job runs at a time and is capped at 10 minutes. Comment text has quick actions (a `/` after optional whitespace or invisible characters) and `@` mentions neutralized when the draft is built, when it is edited and when it is posted; lines inside a closed fenced code block are left alone.
+- `confirm: true` is a tool parameter. It shows the caller meant to post; it does not prove a human clicked. The human gate is the page's confirm dialog, and approving tool calls is the host app's job. The per-merge-request lock lives inside one bridge process only.
+- `review_start` first runs `claude auth status` and refuses with `claude_not_signed_in` when Claude is not signed in.

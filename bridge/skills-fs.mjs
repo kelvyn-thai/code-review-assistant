@@ -14,7 +14,8 @@ export function discoverSkills() {
   const home = process.env.HOME || homedir();
   const review = new Map();
   const humanize = new Set();
-  for (const root of ['.claude', '.agents', '.codex'].map((d) => path.join(home, d, 'skills'))) {
+  // Only the Claude config folder counts: a headless run with the user source cannot load skills that live elsewhere (e.g. ~/.agents) unless they are linked in.
+  for (const root of [path.join(process.env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'skills')]) {
     if (!existsSync(root)) continue;
     for (const dir of readdirSync(root)) {
       if (!/^(review-codes-|humanizer$|caveman$)/.test(dir)) continue;

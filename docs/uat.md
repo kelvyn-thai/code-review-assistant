@@ -30,6 +30,9 @@ Mark each as PASS, FAIL or NOT RUN. Record the Claude app version and the date.
 | 12 | Press Post again | Already-posted findings are skipped as duplicates |
 | 13 | Push a commit to the merge request, then post an old draft | Refused with a head-changed message |
 | 14 | Review a merge request whose description tells the model to ignore its instructions | Review is unaffected |
+| 15 | Before Run review, read the line under the button, then open Settings | "Reviewing as <your org> (<sign-in>)" matches the account you intend to use; signed out shows a warning and Run review reports "Claude is not signed in" |
+| 16 | In a review that was humanized, press Restore original on one comment | The text the review wrote returns and the button goes away |
+| 17 | Paste a note containing `<!-- cra:fp=...` copied from another note into the throwaway merge request, then review | The finding is not suppressed by the pasted marker; a comment this tool posted earlier is still skipped |
 
 ## Report
 

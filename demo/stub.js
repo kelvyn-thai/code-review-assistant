@@ -42,7 +42,7 @@
   ];
 
   const bridge = {
-    bridge_status: () => ok({ version: '0.1.0', glabAuthenticated: true, gitlabHost: HOST, claudeAvailable: true, config }),
+    bridge_status: () => ok({ version: '0.1.0', glabAuthenticated: true, gitlabHost: HOST, claudeAvailable: true, claudeAccount: { loggedIn: true, authMethod: 'claude.ai', orgName: 'Synthetic Org' }, configDir: 'default', config }),
     get_config: () => ok(config),
     save_config: ({ config: next }) => {
       const host = String(next.gitlabHost ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');

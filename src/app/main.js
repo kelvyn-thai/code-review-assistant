@@ -5,8 +5,8 @@ import { connectorCaller } from '../adapters/connector.js';
 import { stateStore } from '../adapters/storage.js';
 import { bridgeClient, isBridgeOffline, pollReview } from '../adapters/bridge.js';
 import { slackClient, ARGS_UNKNOWN, UNVERIFIED } from '../adapters/slack.js';
-import { RANGE_PRESETS, UNASSIGNED, newSession, assigneesOf, filterByAssignee, mergeMrs, initialSelection, postableIds, postSummary, editsFor, applyPostResults, describeError, describePostError, describeSave, hasUnpostedWork, commentProblems, commentsText, normalizePrefs, parseExcluded } from './state.js';
-import { renderBanner, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, updateCounts, openDialog, closeDialog, h } from './view.js';
+import { RANGE_PRESETS, UNASSIGNED, newSession, assigneesOf, filterByAssignee, mergeMrs, initialSelection, postableIds, postSummary, editsFor, applyPostResults, describeError, describePostError, describeSave, hasUnpostedWork, commentProblems, commentsText, normalizePrefs, parseExcluded, mrLabel } from './state.js';
+import { renderBanner, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, updateCounts, openDialog, closeDialog, preserveFocus, stageLabel, h } from './view.js';
 
 const $ = (id) => document.getElementById(id);
 const PROFILE_OPTIONS = Object.entries(PROFILES).map(([value, p]) => ({ value, label: p.label ?? value }));
@@ -20,7 +20,7 @@ const CHANNEL_NOTICE = {
 
 const app = {
   mrs: [], sessions: new Map(), selectedId: null, checked: new Set(), channels: [], profile: 'frontend', config: null,
-  bridge: 'unknown', slack: 'unknown', prefs: normalizePrefs(null), ui: { skillsOpen: false, suggestionsOpen: false, openEvidence: new Set() }, refs: {}, busy: false,
+  bridge: 'unknown', slack: 'unknown', prefs: normalizePrefs(null), ui: { skillsOpen: false, suggestionsOpen: false }, refs: {}, busy: false, account: null, configDir: '', runningChecked: false,
 };
 let bridge;
 let slack;
@@ -56,22 +56,34 @@ function notices() {
 }
 const renderNotices = () => renderBanner($('banner'), notices(), { onRetry: (id) => (id === 'bridge' ? checkBridge() : loadChannels()) });
 
-function renderAll() {
-  const focus = document.activeElement?.getAttribute?.('data-focus');
-  const visible = filterByAssignee(app.mrs, app.prefs.assignee);
+const visibleMrs = () => filterByAssignee(app.mrs, app.prefs.assignee);
+const checkedVisible = () => {
+  const visible = new Set(visibleMrs().map((m) => m.id));
+  return [...app.checked].filter((id) => visible.has(id));
+};
+const syncReviewChecked = () => {
+  const n = checkedVisible().length;
+  $('review-checked').hidden = n === 0;
+  $('review-checked').disabled = app.runningChecked;
+  $('review-checked').textContent = `Review checked (${n})`;
+};
+
+const renderAll = () => preserveFocus($('detail'), drawAll);
+
+function drawAll() {
+  const visible = visibleMrs();
   renderList($('mr-list'), { mrs: app.mrs, visible, selectedId: app.selectedId, checked: app.checked, sessions: app.sessions }, listHandlers);
   $('count').textContent = `${visible.length}${visible.length !== app.mrs.length ? ` of ${app.mrs.length}` : ''}`;
-  $('review-checked').hidden = app.checked.size === 0;
-  $('review-checked').textContent = `Review checked (${app.checked.size})`;
+  syncReviewChecked();
   fillAssignees();
-  renderDetailPanel();
-  if (focus) document.querySelector(`[data-focus="${focus}"]`)?.focus();
+  drawDetail();
 }
 
-function renderDetailPanel() {
+function drawDetail() {
   const mr = selectedMr();
-  app.refs = renderDetail($('detail'), { mr, session: mr ? sessionOf(mr.id) : null, profiles: PROFILE_OPTIONS, profile: app.profile, ui: app.ui, extraSkills: app.config?.extraSkills ?? [] }, detailHandlers);
+  app.refs = renderDetail($('detail'), { mr, session: mr ? sessionOf(mr.id) : null, profiles: PROFILE_OPTIONS, profile: app.profile, ui: app.ui, extraSkills: app.config?.extraSkills ?? [], account: app.account, configDir: app.configDir }, detailHandlers);
 }
+const renderDetailPanel = () => preserveFocus($('detail'), drawDetail);
 
 function fillAssignees() {
   const sel = $('assignee');
@@ -85,7 +97,7 @@ function fillAssignees() {
 const savePrefs = () => store?.save(app.prefs).catch(() => {});
 
 const listHandlers = {
-  onCheck: (id, on) => { on ? app.checked.add(id) : app.checked.delete(id); $('review-checked').hidden = app.checked.size === 0; $('review-checked').textContent = `Review checked (${app.checked.size})`; },
+  onCheck: (id, on) => { on ? app.checked.add(id) : app.checked.delete(id); syncReviewChecked(); },
   onSelect: (id) => { selectMr(id); document.getElementById('detail').scrollIntoView?.({ block: 'start' }); },
 };
 
@@ -117,7 +129,14 @@ const detailHandlers = {
     if (!hasUnpostedWork(s)) return runReview(app.selectedId);
     return ask({ title: 'Run the review again?', text: 'This replaces the current draft, including your edits and any comments not yet posted. Comments already on GitLab stay there.', confirm: 'Run review again' }, () => runReview(app.selectedId));
   },
-  onRetryPost: () => postComments(app.selectedId),
+  onRetryPost: () => openConfirm(),
+  onRestore: (fid) => {
+    const f = sessionOf(app.selectedId).draft?.findings.find((x) => x.id === fid);
+    if (!f?.originalComment) return;
+    f.comment = f.originalComment;
+    renderDetailPanel();
+    detailHandlers.onCommit();
+  },
   onToggle: (fid, on) => { const s = sessionOf(app.selectedId); on ? s.selected.add(fid) : s.selected.delete(fid); updateCounts(app.refs, s); },
   onEdit: (fid, text) => { const s = sessionOf(app.selectedId); const f = s.draft.findings.find((x) => x.id === fid); if (f) f.comment = text; updateCounts(app.refs, s); },
   onCommit: () => {
@@ -127,9 +146,9 @@ const detailHandlers = {
   onCopy: async () => {
     try {
       await navigator.clipboard.writeText(commentsText(sessionOf(app.selectedId)));
-      say('manual-msg', 'Comments copied.');
+      return 'Comments copied.';
     } catch {
-      say('manual-msg', 'Copy was blocked here. Select the comment text and copy it manually.');
+      return 'Copy was blocked here. Select the comment text and copy it manually.';
     }
   },
   onPost: () => openConfirm(),
@@ -145,14 +164,16 @@ async function runReview(id) {
   const mr = app.mrs.find((m) => m.id === id);
   if (!mr) return;
   const s = sessionOf(id);
+  if (s.phase === 'running') return;
   Object.assign(s, { phase: 'running', stage: 'starting', error: null, postError: null, draft: null, baseline: null, outcome: null, results: new Map(), selected: new Set() });
   say('manual-msg', '');
   renderAll();
   try {
     const skills = s.planned?.selected?.map((x) => x.skill);
     const { jobId } = await viaBridge(() => bridge.reviewStart(id, app.profile, skills));
-    const result = await pollReview(bridge, jobId, { onStage: (stage) => { s.stage = stage; if (app.selectedId === id) renderDetailPanel(); } });
+    const result = await pollReview(bridge, jobId, { onStage: (stage) => { s.stage = stage; if (app.selectedId === id && app.refs.stage) app.refs.stage.textContent = stageLabel(stage); } });
     s.draft = result;
+    s.error = null;
     s.selected = initialSelection(result.findings);
     s.baseline = new Map(result.findings.map((f) => [f.id, f.comment]));
     s.phase = 'draft';
@@ -189,8 +210,9 @@ async function postComments(id) {
     applyPostResults(s, results);
     const count = (st) => results.filter((r) => r.status === st).length;
     const failed = count('failed');
-    if (results.some((r) => r.error === 'head_changed')) s.postError = describePostError({ code: 'head_changed' }, 'post');
-    s.outcome = { tone: failed ? 'warn' : 'ok', text: `${count('posted')} posted, ${count('skipped_duplicate')} skipped as duplicates, ${failed} failed.${failed ? ' Failed comments stay selected so you can retry them.' : ''}` };
+    const headMoved = results.some((r) => r.error === 'head_changed');
+    if (headMoved) s.postError = describePostError({ code: 'head_changed' }, 'post');
+    s.outcome = { tone: failed ? 'warn' : 'ok', text: `${count('posted')} posted, ${count('skipped_duplicate')} skipped as duplicates, ${failed} failed.${failed && !headMoved ? ' Failed comments stay selected so you can retry them.' : ''}` };
   } catch (e) {
     s.postError = describePostError(e, step);
   }
@@ -221,6 +243,7 @@ async function findFromSlack(ev) {
   ev.preventDefault();
   const channel = $('channel-typed').value.trim() || $('channel').value;
   if (!channel) { say('manual-msg', 'Choose or type a Slack channel first.'); return; }
+  if ($('range').value === 'custom' && (!$('from').value || !$('to').value)) { say('manual-msg', 'Enter both dates.'); return; }
   let range;
   try {
     range = resolveRange($('range').value, new Date(), { from: $('from').value, to: $('to').value });
@@ -246,7 +269,7 @@ async function findFromSlack(ev) {
     if (!found.urls.length) { say('manual-msg', 'No merge request links found in that channel for this date range.'); return; }
     const notes = [
       found.truncated ? `Read the newest ${found.messageCount} messages only. ` : '',
-      found.undated ? `${found.undated} ${found.undated === 1 ? 'message' : 'messages'} had no date and ${found.undated === 1 ? 'was' : 'were'} included. ` : '',
+      found.undated ? `${found.undated} ${found.undated === 1 ? 'message' : 'messages'} had no date and ${found.undated === 1 ? 'was' : 'were'} skipped. ` : '',
     ].join('');
     await resolveAndAdd(found.urls, notes);
   } catch (e) {
@@ -272,9 +295,14 @@ async function loadChannels() {
   renderNotices();
 }
 
+function rememberAccount(status) {
+  app.account = status?.claudeAccount ?? null;
+  app.configDir = status?.configDir ?? '';
+}
+
 async function checkBridge() {
   try {
-    await viaBridge(() => bridge.status());
+    rememberAccount(await viaBridge(() => bridge.status()));
     app.config = await bridge.getConfig();
     if (!app.prefs.range && app.config?.defaultRange) setRange(app.config.defaultRange);
     app.profile = app.config?.defaultProfile ?? app.profile;
@@ -300,9 +328,9 @@ async function openSettings() {
         await store.reset();
         app.prefs = normalizePrefs(null);
         renderAll();
-        $('settings-msg').textContent = 'Preferences reset.';
+        $('prefs-msg').textContent = 'Preferences reset.';
       } catch {
-        $('settings-msg').textContent = 'Preferences could not be reset. Try again.';
+        $('prefs-msg').textContent = 'Preferences could not be reset. Try again.';
       }
     }),
     onSave: async (refs) => {
@@ -311,6 +339,7 @@ async function openSettings() {
       try {
         app.config = await viaBridge(() => bridge.saveConfig(next));
         app.profile = app.config.defaultProfile;
+        refs.host.value = app.config.gitlabHost;
         $('settings-msg').textContent = describeSave(next, app.config).text;
       } catch (e) {
         $('settings-msg').textContent = `Not saved: ${describeError(e).message}`;
@@ -321,6 +350,7 @@ async function openSettings() {
   openDialog(dialog);
   try {
     const status = await viaBridge(() => bridge.status());
+    rememberAccount(status);
     app.config = await bridge.getConfig();
     reviewSkills = (await bridge.discoverSkills().catch(() => null))?.review ?? [];
     draw({ status });
@@ -330,12 +360,27 @@ async function openSettings() {
 }
 
 async function runChecked() {
-  for (const id of [...app.checked]) {
-    if (sessionOf(id).phase === 'posted' || hasUnpostedWork(sessionOf(id))) continue;
-    app.selectedId = id;
-    if (!sessionOf(id).planned) await planFor(id);
-    await runReview(id);
-    if (sessionOf(id).error) break;
+  if (app.runningChecked) return;
+  app.runningChecked = true;
+  syncReviewChecked();
+  say('queue-msg', '');
+  const queue = checkedVisible();
+  try {
+    for (const [i, id] of queue.entries()) {
+      const s = sessionOf(id);
+      if (s.phase === 'running' || s.phase === 'posted' || hasUnpostedWork(s)) continue;
+      app.selectedId = id;
+      if (!s.planned) await planFor(id);
+      await runReview(id);
+      if (s.error) {
+        const left = queue.slice(i + 1).filter((x) => sessionOf(x).phase === 'idle').length;
+        say('queue-msg', `Queue stopped at ${mrLabel(app.mrs.find((m) => m.id === id))}: ${s.error.message.replace(/\.$/, '')}; ${left} not reviewed.`);
+        break;
+      }
+    }
+  } finally {
+    app.runningChecked = false;
+    syncReviewChecked();
   }
 }
 
@@ -360,7 +405,16 @@ async function start() {
 
   $('range').addEventListener('change', (e) => setRange(e.target.value));
   for (const id of ['from', 'to']) $(id).addEventListener('change', () => say('manual-msg', ''));
-  $('assignee').addEventListener('change', (e) => { app.prefs = { ...app.prefs, assignee: e.target.value }; savePrefs(); renderAll(); });
+  $('assignee').addEventListener('change', (e) => {
+    app.prefs = { ...app.prefs, assignee: e.target.value };
+    savePrefs();
+    const visible = visibleMrs();
+    if (app.selectedId && !visible.some((m) => m.id === app.selectedId)) {
+      if (visible.length) { selectMr(visible[0].id); return; }
+      app.selectedId = null;
+    }
+    renderAll();
+  });
   $('find-form').addEventListener('submit', findFromSlack);
   $('manual-form').addEventListener('submit', (e) => { e.preventDefault(); resolveAndAdd(extractMrUrls($('manual').value), ''); });
   $('settings-btn').addEventListener('click', openSettings);

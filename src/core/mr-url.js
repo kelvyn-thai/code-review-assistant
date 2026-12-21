@@ -1,6 +1,7 @@
 const MR_PATH = /^\/(.+?)\/(?:-\/)?merge_requests\/(\d+)(?:\/(?:diffs|commits|pipelines))?\/?$/;
+const HTTPS = 'https:';
 const URL_CANDIDATE = /https?:\/\/[^\s<>|]+/g;
-const TRAILING_PUNCTUATION = /[)\].,;:!?'"]+$/;
+const TRAILING_PUNCTUATION = /[)\].,;:!?'"`*_~]+$/;
 
 export function parseMrUrl(url) {
   if (typeof url !== 'string') return null;
@@ -14,13 +15,14 @@ export function parseMrUrl(url) {
   const match = MR_PATH.exec(parsed.pathname);
   if (!match) return null;
   const [, projectPath, iidText] = match;
+  if (projectPath.split('/').includes('-')) return null;
   const iid = Number(iidText);
   return {
     host: parsed.host,
     projectPath,
     iid,
     id: `${projectPath}!${iid}`,
-    url: `${parsed.protocol}//${parsed.host}/${projectPath}/-/merge_requests/${iid}`,
+    url: `${HTTPS}//${parsed.host}/${projectPath}/-/merge_requests/${iid}`,
   };
 }
 

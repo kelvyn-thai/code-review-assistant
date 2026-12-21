@@ -50,8 +50,9 @@ test('MR links are extracted from message text and restricted by the date range'
   assert.deepEqual(mrUrlsFromMessages(messages, { oldest: 0, latest: 1000 }).urls, [U1]);
   assert.equal(mrUrlsFromMessages(messages, { oldest: 0, latest: 1000 }).rangeApplied, true);
   const untimed = mrUrlsFromMessages([{ ts: null, text: `${U1} ${U2}` }], { oldest: 0, latest: 1 });
-  assert.equal(untimed.urls.length, 2);
+  assert.deepEqual(untimed.urls, []);
   assert.equal(untimed.rangeApplied, false);
+  assert.equal(mrUrlsFromMessages([{ ts: null, text: U1 }], {}).urls.length, 1);
 });
 
 const schemas = {
@@ -103,6 +104,15 @@ test('missing schema or unknown required args produce args_unknown, not a guesse
 test('an unrecognised read payload yields an explicit unverified state', async () => {
   const { client } = fake({ read: { weird: 42 } });
   assert.equal((await client.readMrUrls({ channel: 'C0123456789', range: {} })).state, UNVERIFIED);
+});
+
+test('undated messages are excluded when a range is requested, and an all-undated reply is unverified', async () => {
+  const mixed = fake({ read: { messages: [{ ts: '150', text: U1 }, { text: U2 }] } });
+  const res = await mixed.client.readMrUrls({ channel: 'C0123456789', range: { oldest: 100, latest: 200 } });
+  assert.deepEqual(res.urls, [U1]);
+  assert.equal(res.undated, 1);
+  const plain = fake({ read: `Message from a at 2026-01-01: ${U1}` });
+  assert.equal((await plain.client.readMrUrls({ channel: 'C0123456789', range: { oldest: 100, latest: 200 } })).state, UNVERIFIED);
 });
 
 test('a typed name that matches no known channel is reported, not sent', async () => {

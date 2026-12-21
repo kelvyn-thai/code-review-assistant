@@ -1,4 +1,4 @@
-import { REVIEW_STATUS, REPO_URL, COMMENT_MAX, groupFindings, fileLabel, findingName, mrLabel, commentProblem, commentProblems, isPosted, postableIds, dropNote, isSafeLink, statusOf } from './state.js';
+import { REVIEW_STATUS, REPO_URL, COMMENT_MAX, groupFindings, fileLabel, findingName, mrLabel, commentProblem, commentProblems, isPosted, failureText, accountLine, postableIds, dropNote, isSafeLink, statusOf } from './state.js';
 
 let doc = globalThis.document;
 export const useDocument = (d) => { doc = d; };
@@ -74,7 +74,7 @@ function findingItem(f, session, handlers, ui, refs) {
   const locked = isPosted(session, f.id);
   const noteId = `note-${f.id}`;
   const note = h('p', { class: 'field-note small', id: noteId });
-  const text = h('textarea', { class: 'comment', rows: 4, 'aria-label': `Comment for ${name}`, 'aria-describedby': noteId, value: f.comment ?? '', readOnly: locked, on: { input: (e) => handlers.onEdit(f.id, e.target.value), change: () => handlers.onCommit?.() } });
+  const text = h('textarea', { class: 'comment', rows: 4, 'data-focus': `comment-${f.id}`, 'aria-label': `Comment for ${name}`, 'aria-describedby': noteId, value: f.comment ?? '', readOnly: locked, on: { input: (e) => handlers.onEdit(f.id, e.target.value), change: () => handlers.onCommit?.() } });
   refs.marks.push(() => {
     const problem = session.selected.has(f.id) && !locked ? commentProblem(f.comment) : '';
     const len = (f.comment ?? '').trim().length;
@@ -90,8 +90,10 @@ function findingItem(f, session, handlers, ui, refs) {
       result ? resultChip(result) : null),
     text,
     note,
-    h('details', { class: 'evidence', open: ui.openEvidence?.has(f.id), on: { toggle: (e) => { if (ui.openEvidence) e.target.open ? ui.openEvidence.add(f.id) : ui.openEvidence.delete(f.id); } } },
-      h('summary', { text: 'Issue, recommendation and evidence' }),
+    f.originalComment && f.originalComment !== f.comment && !locked
+      ? h('button', { type: 'button', class: 'btn small', 'data-focus': `restore-${f.id}`, 'aria-label': `Restore original text for ${name}`, on: { click: () => handlers.onRestore?.(f.id) } }, 'Restore original')
+      : null,
+    h('div', { class: 'evidence' },
       h('p', {}, h('strong', { text: 'Issue: ' }), f.issue || 'Not provided.'),
       h('p', {}, h('strong', { text: 'Recommendation: ' }), f.recommendation || 'Not provided.'),
       h('p', { class: 'small' }, h('strong', { text: 'Evidence:' })),
@@ -102,11 +104,11 @@ function findingItem(f, session, handlers, ui, refs) {
 const resultChip = (r) => {
   if (r.status === 'posted') return chip(`✓ Posted${r.mode === 'mr_note' ? ' as MR comment' : ''}`, 'res-ok');
   if (r.status === 'skipped_duplicate') return chip('↷ Skipped, already commented', 'res-skip');
-  return chip(`✕ Failed: ${r.error || 'unknown reason'}`, 'res-fail');
+  return chip(`✕ Failed: ${failureText(r.error)}`, 'res-fail');
 };
 
 export function renderDetail(root, ctx, handlers) {
-  const { mr, session, profiles, profile, ui, extraSkills = [] } = ctx;
+  const { mr, session, profiles, profile, ui, extraSkills = [], account = null, configDir = '' } = ctx;
   const refs = {};
   if (!mr) {
     root.replaceChildren(h('div', { class: 'empty' }, 'Select a merge request to review it.'));
@@ -131,11 +133,16 @@ export function renderDetail(root, ctx, handlers) {
     ]);
 
   const nothingToReview = !!planned && planned.selected.length === 0;
-  refs.run = h('button', { type: 'button', class: 'btn primary', disabled: running || nothingToReview, on: { click: handlers.onRun } }, running ? 'Reviewing…' : hasDraft ? 'Run review again' : 'Run review');
+  const reason = nothingToReview ? (planned.skipped?.map((s) => s.reason).filter(Boolean).join('; ') || 'No installed review skill applies to this change.') : '';
+  const who = accountLine(account, configDir);
+  refs.run = h('button', { type: 'button', class: 'btn primary', 'data-focus': 'run', 'aria-describedby': nothingToReview ? 'run-reason' : null, disabled: running || nothingToReview, on: { click: handlers.onRun } }, running ? 'Reviewing…' : hasDraft ? 'Run review again' : 'Run review');
   const controls = h('div', { class: 'controls' }, h('div', { class: 'field' }, h('label', { for: 'profile', text: 'Review profile' }), profileSelect), refs.run);
+  const runNote = reason ? h('p', { id: 'run-reason', class: 'muted small', text: `Run review is unavailable: ${reason}` }) : null;
+  const account_ = who ? h('p', { class: who.ok ? 'muted small' : 'banner warn', id: 'claude-account', text: who.text }) : null;
 
-  const progress = running ? h('p', { class: 'progress', role: 'status' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), stageLabel(session.stage)) : null;
-  const error = session.error ? h('div', { class: 'banner error', role: 'alert' },
+  refs.stage = h('span', { text: stageLabel(session.stage) });
+  const progress = running ? h('p', { class: 'progress', role: 'status', tabindex: '-1', 'data-focus-fallback': '' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), refs.stage) : null;
+  const error = session.error ? h('div', { class: 'banner error', role: 'alert', tabindex: '-1', 'data-focus-fallback': '' },
     h('strong', { text: session.error.kind === 'head_changed' ? 'Merge request changed' : 'Review problem' }),
     h('p', { text: session.error.message }),
     session.error.detail ? h('p', { class: 'muted', text: session.error.detail }) : null,
@@ -150,7 +157,7 @@ export function renderDetail(root, ctx, handlers) {
       ? h('button', { type: 'button', class: 'btn', on: { click: handlers.onRun } }, 'Re-run review on the new commit')
       : h('button', { type: 'button', class: 'btn', on: { click: handlers.onRetryPost } }, 'Retry post')) : null;
 
-  root.replaceChildren(...[head, controls, skills, progress, error, postError, hasDraft ? renderDraft(session, handlers, ui, refs) : null].filter(Boolean));
+  root.replaceChildren(...[head, controls, runNote, account_, skills, progress, error, postError, hasDraft ? renderDraft(session, handlers, ui, refs) : null].filter(Boolean));
   if (hasDraft) updateCounts(refs, session);
   return refs;
 }
@@ -161,10 +168,11 @@ function renderDraft(session, handlers, ui, refs) {
   const note = dropNote(session.draft);
   const limits = session.draft.limitations ?? [];
   refs.ready = h('span', { class: 'count', role: 'status' });
-  refs.post = h('button', { type: 'button', class: 'btn primary', on: { click: handlers.onPost } });
+  refs.post = h('button', { type: 'button', class: 'btn primary', 'data-focus': 'post', on: { click: handlers.onPost } });
+  refs.copyMsg = h('span', { class: 'muted small', role: 'status' });
   const outcome = session.outcome;
   return h('section', { class: 'draft', 'aria-labelledby': 'draft-h' },
-    h('div', { class: 'draft-head' }, h('h3', { id: 'draft-h', text: 'Review draft' }), refs.ready),
+    h('div', { class: 'draft-head' }, h('h3', { id: 'draft-h', tabindex: '-1', 'data-focus-fallback': '', text: 'Review draft' }), refs.ready),
     outcome ? h('p', { class: `banner ${outcome.tone}`, role: 'status', text: outcome.text }) : null,
     note ? h('p', { class: 'muted', text: note }) : null,
     limits.map((l) => h('p', { class: 'muted', text: l })),
@@ -174,7 +182,7 @@ function renderDraft(session, handlers, ui, refs) {
       h('ul', { class: 'findings' }, suggestions.map((f) => findingItem(f, session, handlers, ui, refs)))) : null,
     h('div', { class: 'footer-bar' },
       h('p', { class: 'muted', text: 'Confirm before posting. Nothing is posted until you confirm.' }),
-      h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', on: { click: handlers.onCopy } }, 'Copy comments'), refs.post)));
+      h('div', { class: 'actions' }, refs.copyMsg, h('button', { type: 'button', class: 'btn', 'data-focus': 'copy', on: { click: async () => { refs.copyMsg.textContent = (await handlers.onCopy?.()) ?? ''; } } }, 'Copy comments'), refs.post)));
 }
 
 export function updateCounts(refs, session) {
@@ -212,7 +220,11 @@ export function renderSettings(dialog, { status, offline, config, profiles, rang
   const statusLine = offline ? h('p', { class: 'banner warn', text: 'Bridge offline. Start it on this machine, then reopen Settings.' }) : status ? h('ul', { class: 'plain' },
     h('li', { text: `Bridge version ${status.version}` }),
     h('li', { text: status.glabAuthenticated ? '✓ glab is signed in' : '✕ glab is not signed in: run glab auth login' }),
-    h('li', { text: status.claudeAvailable ? '✓ Claude CLI found' : '✕ Claude CLI not found' })) : h('p', { class: 'muted', text: 'Checking bridge…' });
+    h('li', { text: status.claudeAvailable ? '✓ Claude CLI found' : '✕ Claude CLI not found' }),
+    (() => {
+      const who = accountLine(status.claudeAccount, status.configDir);
+      return who ? h('li', { id: 'settings-account', text: `${who.ok ? '✓' : '✕'} ${who.text}${who.ok ? ' Code from the merge request is sent to this account.' : ''}` }) : null;
+    })()) : h('p', { class: 'muted', text: 'Checking bridge…' });
   const refs = {
     host: h('input', { id: 'set-host', type: 'text', value: config?.gitlabHost ?? '', autocomplete: 'off', placeholder: 'gitlab.example.com' }),
     profile: h('select', { id: 'set-profile' }, profiles.map((p) => h('option', { value: p.value, selected: p.value === (config?.defaultProfile ?? 'frontend') }, p.label))),
@@ -235,8 +247,22 @@ export function renderSettings(dialog, { status, offline, config, profiles, rang
       h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', on: { click: handlers.onClose } }, 'Close'), h('button', { type: 'submit', class: 'btn primary', disabled: offline }, 'Save settings'))),
     h('h3', { text: 'Preferences' }),
     h('p', { class: 'muted small', text: 'Your remembered channel, date range and assignee filter.' }),
-    h('button', { type: 'button', class: 'btn', disabled: !canReset, on: { click: handlers.onReset } }, 'Reset my preferences'));
+    h('button', { type: 'button', class: 'btn', disabled: !canReset, on: { click: handlers.onReset } }, 'Reset my preferences'),
+    h('p', { id: 'prefs-msg', class: 'muted small', role: 'status' }));
   return refs;
+}
+
+// Re-rendering replaces controls, which drops keyboard focus to <body>. Put it back on the same control, or on the
+// region that took its place, but only when focus was inside the panel or on a keyed control, so typing is never interrupted.
+export function preserveFocus(panel, render) {
+  const active = doc.activeElement;
+  const key = active?.getAttribute?.('data-focus');
+  const inside = Boolean(active && active !== doc.body && (key || panel.contains?.(active)));
+  render();
+  if (!inside || active.isConnected === true) return;
+  const same = key && doc.querySelector(`[data-focus="${key}"]`);
+  if (same && !same.disabled) return same.focus();
+  (panel.querySelector?.('[data-focus-fallback]') ?? panel).focus?.();
 }
 
 export const openDialog = (dialog) => (dialog.showModal ? dialog.showModal() : dialog.setAttribute('open', ''));

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { assertSafeGlabArgv, HOST, makeEnv, startServer } from './fixtures/bridge/harness.mjs';
+import { assertSafeGlabArgv, HOST, makeEnv, skillFile, startServer } from './fixtures/bridge/harness.mjs';
 
 const CONTRACT_TOOLS = ['bridge_status', 'get_config', 'save_config', 'resolve_mrs', 'discover_skills', 'plan_review', 'review_start', 'review_status', 'save_draft', 'post_draft'];
 
@@ -55,6 +55,21 @@ describe('bridge MCP protocol', () => {
     assert.equal(s.config.gitlabHost, HOST);
   });
 
+  it('takes its version from package.json', async () => {
+    const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    assert.equal((await server.ok('bridge_status')).version, pkg.version);
+    assert.equal((await server.rpc('initialize', { protocolVersion: '2025-03-26' })).result.serverInfo.version, pkg.version);
+  });
+
+  it('reports a damaged state file as state_corrupt when a review starts', async () => {
+    const file = path.join(env.configDir, 'state.json');
+    fs.writeFileSync(file, 'garbage');
+    const r = await server.call('review_start', { mrId: 'acme/web!7' });
+    assert.equal(r.data.code, 'state_corrupt');
+    assert.ok(fs.readdirSync(env.configDir).some((n) => n.startsWith('state.json.corrupt-')));
+    assert.equal(fs.existsSync(file), false);
+  });
+
   it('reports the headless claude account without email, ids or paths', async () => {
     const s = await server.ok('bridge_status');
     assert.deepEqual(s.claudeAccount, { loggedIn: true, authMethod: 'claude.ai', orgName: 'Synthetic Org' });
@@ -98,11 +113,23 @@ describe('bridge MCP protocol', () => {
     assert.equal((await server.ok('save_config', { config: { gitlabHost: 'GitLab.Example.com' } })).gitlabHost, HOST);
   });
 
-  it('discovers review and humanize skills from the three roots', async () => {
+  it('discovers review and humanize skills from the Claude skills folder only', async () => {
+    await server.stop();
+    server = await startServer(env);
     const d = await server.ok('discover_skills');
     assert.equal(d.review.length, 5);
+    assert.ok(!d.review.some((s) => s.name === 'review-codes-agents-only'));
     assert.deepEqual(d.humanize, [{ name: 'humanizer' }, { name: 'caveman' }]);
     assert.deepEqual(d.missing, []);
+  });
+
+  it('follows CLAUDE_CONFIG_DIR when it is set', async () => {
+    skillFile(path.join(env.root, 'profile'), '.', 'review-codes-custom-only');
+    await server.stop();
+    server = await startServer(env, { CLAUDE_CONFIG_DIR: path.join(env.root, 'profile') });
+    const d = await server.ok('discover_skills');
+    assert.deepEqual(d.review.map((x) => x.name), ['review-codes-custom-only']);
+    assert.deepEqual(d.missing, ['humanizer', 'caveman']);
   });
 });
 

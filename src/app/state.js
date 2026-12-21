@@ -1,3 +1,5 @@
+import { neutralizeQuickActions } from '../core/post.js';
+
 export const REVIEW_STATUS = {
   not_reviewed: { label: 'Not reviewed', mark: '○' },
   reviewing: { label: 'Reviewing', mark: '◔' },
@@ -99,10 +101,21 @@ export function describeSave(sent, got) {
   return { ok: false, text: `Saved, but the bridge changed: ${changed.map(([k, n]) => `${n} is "${show(got?.[k])}" (you typed "${show(sent[k])}")`).join('; ')}.` };
 }
 
+// post_draft throws only before the first POST; per-comment failures come back as results.
+const NOTHING_POSTED = new Set(['glab_failed', 'busy', 'confirm_required', 'unknown_draft', 'invalid_argument', 'state_corrupt', 'wrong_host', 'unknown_mr', 'no_host', 'comment_invalid', 'unknown_finding']);
+
+const FAILURE_COPY = {
+  head_changed: 'the merge request has new commits',
+  post_failed: 'GitLab did not accept it',
+  not_in_draft: 'not part of this draft',
+  not_included: 'not selected',
+};
+export const failureText = (code) => FAILURE_COPY[code] ?? (code ? String(code) : 'unknown reason');
+
 export function describePostError(e, step) {
   const base = describeError(e);
   if (base.kind === 'head_changed' || base.kind === 'bridge_offline') return { ...base, step };
-  const lead = step === 'save' ? 'Your edits could not be saved to the bridge, so nothing was posted.' : 'Posting did not finish, so some comments may or may not be on GitLab.';
+  const lead = step === 'save' || NOTHING_POSTED.has(base.code) ? `${step === 'save' ? 'Your edits could not be saved to the bridge. ' : ''}Nothing was posted.` : 'Posting did not finish, so some comments may or may not be on GitLab.';
   return { kind: 'post_error', code: base.code, step, message: `${lead} Your draft and edits are kept here.`, detail: base.message };
 }
 
@@ -112,6 +125,13 @@ export function applyPostResults(session, results) {
   const done = targets.filter((f) => isPosted(session, f.id)).length;
   session.phase = done === targets.length && targets.length > 0 ? 'posted' : 'partial';
   return session.phase;
+}
+
+export function accountLine(account, configDir) {
+  if (!account) return null;
+  if (!account.loggedIn) return { ok: false, text: 'Claude is not signed in on this machine. Reviews will not start until you run claude auth login.' };
+  const folder = configDir === 'custom' ? 'custom Claude config folder' : 'default Claude config folder';
+  return { ok: true, text: `Reviewing as ${account.orgName || 'your Claude account'} (${account.authMethod || 'unknown sign-in'}), ${folder}.` };
 }
 
 export const sameHead = (mr, headSha) => !mr?.headSha || !headSha || mr.headSha === headSha;
@@ -130,6 +150,8 @@ const ERROR_COPY = {
   approval_required: ['approval', 'Approve the connector call when Claude asks, then retry.'],
   cancelled: ['approval', 'The call was declined or cancelled.'],
   host_not_signed_in: ['host_not_signed_in', 'glab is not signed in to that GitLab host. Run glab auth login for it, then save again.'],
+  claude_not_signed_in: ['claude_not_signed_in', 'Claude is not signed in on this machine. Run claude auth login in a terminal, then retry.'],
+  state_corrupt: ['state_corrupt', 'The bridge state file was damaged and has been moved aside. Retry to start from an empty state; earlier drafts are gone.'],
   comment_invalid: ['comment_invalid', `A comment is empty or longer than ${COMMENT_MAX} characters.`],
 };
 
@@ -150,7 +172,7 @@ export const isSafeLink = (url) => typeof url === 'string' && /^https:\/\//.test
 
 export const fileLabel = (f) => (f.inline && f.file ? `${f.file}:${f.line}` : 'MR comment');
 
-export const commentsText = (session) => (session.draft?.findings ?? []).filter((f) => session.selected.has(f.id)).map((f) => `${f.inline ? `${f.file}:${f.line}\n` : ''}${f.comment}`).join('\n\n---\n\n');
+export const commentsText = (session) => (session.draft?.findings ?? []).filter((f) => session.selected.has(f.id)).map((f) => `${f.inline ? `${f.file}:${f.line}\n` : ''}${neutralizeQuickActions(f.comment)}`).join('\n\n---\n\n');
 
 export function normalizePrefs(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};

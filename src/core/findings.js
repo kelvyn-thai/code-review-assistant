@@ -2,7 +2,9 @@ import { AMBIGUOUS, findEvidenceLine, isAddedLine } from './diff.js';
 
 export const SEVERITIES = ['Critical', 'Major', 'Minor', 'Suggestion'];
 
-const MARKER = /<!-- cra:fp=([0-9a-f]+) -->/g;
+const MARKER = /<!-- cra:fp=([0-9a-f]+)(?::([0-9a-f]+))? -->/g;
+const NEAR_LINES = 3;
+const MIN_KEY_SENTENCE = 20;
 const OVERLAP_THRESHOLD = 0.7;
 const MIN_EVIDENCE_CHARS = 8;
 
@@ -26,11 +28,14 @@ export function fingerprint(finding) {
   return hash(`${squash(finding.file)}\n${squash(finding.issue).toLowerCase()}\n${squash(finding.evidence)}`);
 }
 
-export const fingerprintMarker = (fp) => `<!-- cra:fp=${fp} -->`;
+// The signature is an HMAC made by the bridge, so notes written by other people cannot claim a finding was already posted.
+export const fingerprintMarker = (fp, sig) => `<!-- cra:fp=${fp}${sig ? `:${sig}` : ''} -->`;
 
 export function extractMarkers(body) {
-  return [...String(body ?? '').matchAll(MARKER)].map((m) => m[1]);
+  return [...String(body ?? '').matchAll(MARKER)].map((m) => ({ fp: m[1], sig: m[2] ?? '' }));
 }
+
+export const verifiedFingerprints = (body, verifyMarker) => extractMarkers(body).filter((m) => m.sig && verifyMarker(m.fp, m.sig)).map((m) => m.fp);
 
 const reject = (reason) => ({ ok: false, finding: null, reason });
 
@@ -71,21 +76,28 @@ export function validateFinding(raw, { files, readFile }) {
 }
 
 function noteParts(note) {
-  if (typeof note === 'string') return { body: note, file: null };
+  if (typeof note === 'string') return { body: note, file: null, line: null, positioned: false };
   const pos = note.position ?? {};
-  return { body: String(note.body ?? ''), file: pos.new_path ?? pos.old_path ?? note.file ?? null };
+  const file = pos.new_path ?? pos.old_path ?? note.file ?? null;
+  return { body: String(note.body ?? ''), file, line: Number.isInteger(pos.new_line) ? pos.new_line : null, positioned: Boolean(file) };
 }
 
-export function isDuplicate(finding, existingNotes) {
+export function isDuplicate(finding, existingNotes, { verifyMarker } = {}) {
   const fp = fingerprint(finding);
   const issueWords = words(finding.issue);
+  const evidence = squash(finding.evidence).toLowerCase();
+  const keySentence = squash(String(finding.issue ?? '').split(/(?<=[.!?])\s/)[0]).toLowerCase();
   return existingNotes.some((note) => {
-    const { body, file } = noteParts(note);
-    if (extractMarkers(body).includes(fp)) return true;
-    const sameFile = file ? file === finding.file : body.includes(finding.file);
-    if (!sameFile || !issueWords.size) return false;
+    const { body, file, line, positioned } = noteParts(note);
+    if (verifyMarker && verifiedFingerprints(body, verifyMarker).includes(fp)) return true;
+    const flat = squash(body).toLowerCase();
+    const quotesEvidence = evidence.length >= MIN_EVIDENCE_CHARS && flat.includes(evidence);
+    const quotesKeySentence = keySentence.length >= MIN_KEY_SENTENCE && flat.includes(keySentence);
+    if (!positioned) return quotesEvidence || quotesKeySentence;
+    if (file !== finding.file) return false;
+    if (quotesEvidence) return true;
+    if (line == null || Math.abs(line - finding.line) > NEAR_LINES || !issueWords.size) return false;
     const bodyWords = words(body);
-    const shared = [...issueWords].filter((w) => bodyWords.has(w)).length;
-    return shared / issueWords.size >= OVERLAP_THRESHOLD;
+    return [...issueWords].filter((w) => bodyWords.has(w)).length / issueWords.size >= OVERLAP_THRESHOLD;
   });
 }

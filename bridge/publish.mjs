@@ -1,5 +1,5 @@
 import { commentBody, buildPosition } from '../src/core/post.js';
-import { extractMarkers, fingerprint } from '../src/core/findings.js';
+import { fingerprint, verifiedFingerprints } from '../src/core/findings.js';
 import { mrPath } from './glab.mjs';
 import { BridgeError } from './proc.mjs';
 
@@ -38,10 +38,12 @@ export function createPublisher({ store, glab, mrs }) {
     const live = await mrs.fetchMr(parsed);
     if (live.mr.headSha !== expectedHeadSha || draft.headSha !== expectedHeadSha) throw new BridgeError('head_changed', 'The merge request has new commits since the review');
 
+    const scope = `${draft.mr.host}|${draft.mr.id}`;
+    const verify = (fp, sig) => store.verifyMarker(scope, fp, sig);
     const liveMarkers = new Set();
     try {
       const { items } = await glab.getAll(`${mrPath(parsed)}/discussions`, { host: parsed.host });
-      for (const d of items) for (const n of d.notes || []) extractMarkers(n.body).forEach((m) => liveMarkers.add(m));
+      for (const d of items) for (const n of d.notes || []) verifiedFingerprints(n.body, verify).forEach((m) => liveMarkers.add(m));
     } catch {
       throw new BridgeError('glab_failed', 'Existing discussions could not be read, so nothing was posted');
     }
@@ -69,12 +71,12 @@ export function createPublisher({ store, glab, mrs }) {
       if (await moved()) return { findingId, status: 'failed', mode, error: 'head_changed' };
       let used = mode;
       let r = mode === 'inline'
-        ? await send({ body: commentBody(finding, finding.comment), position: buildPosition(live.diffRefs, finding) })
+        ? await send({ body: commentBody(finding, finding.comment, store.signMarker(scope, fp)), position: buildPosition(live.diffRefs, finding) })
         : null;
       if (!r || (!r.ok && r.rejected)) {
         if (r && (await moved())) return { findingId, status: 'failed', mode, error: 'head_changed' };
         used = 'mr_note';
-        r = await send({ body: commentBody({ ...finding, inline: false }, finding.comment) });
+        r = await send({ body: commentBody({ ...finding, inline: false }, finding.comment, store.signMarker(scope, fp)) });
       }
       if (!r.ok) return { findingId, status: 'failed', mode: used, error: 'post_failed' };
       liveMarkers.add(fp);

@@ -1,4 +1,6 @@
 import { mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
 import { BridgeError, runProcess } from './proc.mjs';
 
 function parseStream(stdout) {
@@ -19,8 +21,6 @@ export function createClaude({ bin = process.env.CRA_CLAUDE_BIN || 'claude' } = 
     return r.code === 0;
   }
 
-  // repoDir holds untrusted MR files and is only readable; runDir is the process cwd and must stay empty
-  // so project settings, hooks, skills and CLAUDE.md files from the MR are never discovered.
   async function account() {
     const none = { loggedIn: false, authMethod: '', orgName: '' };
     try {
@@ -33,15 +33,20 @@ export function createClaude({ bin = process.env.CRA_CLAUDE_BIN || 'claude' } = 
   }
 
   async function run({ prompt, schema, tools, repoDir, runDir, budgetUsd, timeoutMs }) {
+    // repoDir holds untrusted MR files and is only readable. runDir is the empty cwd and the project source is never
+    // loaded, so nothing from the MR can supply settings, hooks, skills or CLAUDE.md. User skills need the user source;
+    // user hooks are switched off because they would run arbitrary local commands on every headless call.
     const root = realpathSync(repoDir);
     rmSync(runDir, { recursive: true, force: true });
     mkdirSync(runDir);
     const cwd = realpathSync(runDir);
+    const home = process.env.HOME || homedir();
+    const denied = [path.join(home, '.config'), path.join(home, '.ssh'), process.env.CLAUDE_CONFIG_DIR || path.join(home, '.claude')].map((d) => `Read(/${d}/**)`);
     const allowed = tools.map((t) => (['Read', 'Grep', 'Glob'].includes(t) ? `${t}(/${root}/**)` : t));
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
       '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
-      '--tools', tools.join(','), '--allowedTools', ...allowed,
-      '--setting-sources', 'project', '--max-budget-usd', String(budgetUsd), '--json-schema', JSON.stringify(schema), '--append-system-prompt', SYSTEM_RULES];
+      '--tools', tools.join(','), '--permission-mode', 'dontAsk', '--disallowedTools', ...denied, '--allowedTools', ...allowed,
+      '--setting-sources', 'user', '--settings', '{"disableAllHooks":true}', '--max-budget-usd', String(budgetUsd), '--json-schema', JSON.stringify(schema), '--append-system-prompt', SYSTEM_RULES];
     const r = await runProcess(bin, args, { input: prompt, cwd, timeoutMs });
     if (r.timedOut) throw new BridgeError('timeout', 'The review model run timed out');
     if (r.missing) throw new BridgeError('claude_missing', 'claude could not be started');

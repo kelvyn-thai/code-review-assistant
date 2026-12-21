@@ -85,7 +85,8 @@ export function parseMessages(payload) {
 }
 
 export function mrUrlsFromMessages(messages, { oldest, latest } = {}) {
-  const inRange = messages.filter((m) => m.ts == null || ((oldest == null || m.ts >= oldest) && (latest == null || m.ts <= latest)));
+  const bounded = oldest != null || latest != null;
+  const inRange = messages.filter((m) => (m.ts == null ? !bounded : (oldest == null || m.ts >= oldest) && (latest == null || m.ts <= latest)));
   return { urls: extractMrUrls(inRange.map((m) => m.text).join('\n')), rangeApplied: messages.every((m) => m.ts != null) };
 }
 
@@ -131,6 +132,8 @@ export function slackClient(call, mcp) {
       if (!cursor || !cursorArg) break;
       truncated = page === MAX_PAGES - 1;
     }
+    const bounded = range?.oldest != null || range?.latest != null;
+    if (bounded && messages.length && messages.every((m) => m.ts == null)) return { state: UNVERIFIED, urls: [] };
     const { urls, rangeApplied } = mrUrlsFromMessages(messages, range);
     return { state: 'ok', urls, rangeApplied, messageCount: messages.length, truncated, undated: messages.filter((m) => m.ts == null).length };
   };

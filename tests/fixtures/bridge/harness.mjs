@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,6 +13,8 @@ export const PROJECT = 'acme/web';
 export const MR_URL = 'https://gitlab.example.com/acme/web/-/merge_requests/7';
 export const HEAD = 'a'.repeat(40);
 export const MR_API = 'projects/acme%2Fweb/merge_requests/7';
+export const TEST_KEY = 'ab'.repeat(32);
+export const markerMac = (fp, scope = `${HOST}|acme/web!7`, key = TEST_KEY) => createHmac('sha256', key).update(`${scope}\n${fp}`).digest('hex').slice(0, 32);
 
 const wrapper = (fixture, dir) => `#!${process.execPath}\nglobalThis.FAKE_DIR = ${JSON.stringify(dir)};\nimport(${JSON.stringify(pathToFileURL(path.join(HERE, fixture)).href)});\n`;
 
@@ -64,14 +67,14 @@ export function makeEnv({ config = { gitlabHost: HOST }, skills = true } = {}) {
   const claudeBin = path.join(fake, 'claude');
   fs.writeFileSync(glabBin, wrapper('fake-glab.mjs', fake), { mode: 0o755 });
   fs.writeFileSync(claudeBin, wrapper('fake-claude.mjs', fake), { mode: 0o755 });
-  if (config) {
-    fs.mkdirSync(configDir, { mode: 0o700 });
-    fs.writeFileSync(path.join(configDir, 'config.json'), JSON.stringify(config));
-  }
+  fs.mkdirSync(configDir, { mode: 0o700 });
+  if (config) fs.writeFileSync(path.join(configDir, 'config.json'), JSON.stringify(config));
+  fs.writeFileSync(path.join(configDir, 'signing.key'), TEST_KEY, { mode: 0o600 });
   if (skills) {
     for (const n of ['review-codes-code-quality', 'review-codes-frontend-engineering', 'review-codes-react-hook-single-responsibility', 'review-codes-you-might-not-need-an-effect', 'review-codes-avoid-conflicting-tailwind-classes']) skillFile(home, '.claude', n);
-    skillFile(home, '.agents', 'humanizer');
-    skillFile(home, '.codex', 'caveman');
+    skillFile(home, '.claude', 'humanizer');
+    skillFile(home, '.claude', 'caveman');
+    skillFile(home, '.agents', 'review-codes-agents-only');
   }
   const env = {
     root, fake, home, configDir, glabBin, claudeBin,

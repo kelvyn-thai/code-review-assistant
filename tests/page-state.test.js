@@ -110,9 +110,14 @@ test('comments are validated before posting: blank, whitespace-only and over 400
 test('post and save failures keep the draft and are not review errors; head change and offline keep their kind', () => {
   const save = S.describePostError({ code: 'upstream_error', message: 'boom' }, 'save');
   assert.equal(save.kind, 'post_error');
-  assert.match(save.message, /nothing was posted/);
+  assert.match(save.message, /Nothing was posted/);
   assert.equal(save.detail, 'boom');
   assert.match(S.describePostError({ code: 'upstream_error' }, 'post').message, /may or may not/);
+  for (const code of ['glab_failed', 'busy', 'confirm_required', 'unknown_draft', 'state_corrupt']) {
+    const e = S.describePostError({ code }, 'post');
+    assert.match(e.message, /Nothing was posted/, code);
+    assert.doesNotMatch(e.message, /may or may not/, code);
+  }
   assert.equal(S.describePostError({ code: 'head_changed' }, 'post').kind, 'head_changed');
   assert.equal(S.describePostError({ code: 'server_not_connected' }, 'post').kind, 'bridge_offline');
 });
@@ -150,4 +155,33 @@ test('after a post only posted findings are locked: a never-posted suggestion st
   assert.equal(s.phase, 'posted');
   s.selected.add('2');
   assert.deepEqual(S.postableIds(s), ['2']);
+});
+
+test('per-comment failure codes read as plain text and unknown ones are kept', () => {
+  assert.equal(S.failureText('head_changed'), 'the merge request has new commits');
+  assert.equal(S.failureText('post_failed'), 'GitLab did not accept it');
+  assert.equal(S.failureText('weird'), 'weird');
+  assert.equal(S.failureText(undefined), 'unknown reason');
+});
+
+test('the Claude account line names the org and sign-in, or warns when signed out', () => {
+  assert.equal(S.accountLine(null), null);
+  assert.deepEqual(S.accountLine({ loggedIn: true, orgName: 'Synthetic Org', authMethod: 'claude.ai' }, 'default'), { ok: true, text: 'Reviewing as Synthetic Org (claude.ai), default Claude config folder.' });
+  assert.match(S.accountLine({ loggedIn: true, orgName: '', authMethod: '' }, 'custom').text, /your Claude account \(unknown sign-in\), custom Claude config folder/);
+  const out = S.accountLine({ loggedIn: false }, 'default');
+  assert.equal(out.ok, false);
+  assert.match(out.text, /not signed in/);
+});
+
+test('new bridge error codes have readable copy', () => {
+  assert.match(S.describeError({ code: 'claude_not_signed_in' }).message, /not signed in/);
+  assert.match(S.describeError({ code: 'state_corrupt' }).message, /moved aside/);
+});
+
+test('copied comments cannot run GitLab quick actions when pasted', () => {
+  const s = sessionWith([finding('1', 'Major', { comment: 'Looks wrong.\n/approve\n  /merge @alice' })]);
+  const text = S.commentsText(s);
+  assert.doesNotMatch(text, /^\s*\//m);
+  assert.doesNotMatch(text, /@alice/);
+  assert.match(text, /&#47;approve/);
 });

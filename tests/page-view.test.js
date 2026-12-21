@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { useDocument, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, renderBanner, updateCounts, h } from '../src/app/view.js';
+import { useDocument, preserveFocus, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, renderBanner, updateCounts, h } from '../src/app/view.js';
 import { newSession, initialSelection, REPO_URL } from '../src/app/state.js';
 
 // Minimal DOM double: enough to run the real render functions without a browser or a new dependency.
@@ -143,11 +143,13 @@ test('each finding shows labeled issue, recommendation and evidence, and the MR 
   assert.doesNotMatch(root.textContent, /Possible duplicate/);
 });
 
-test('evidence stays open across re-renders for findings the user opened', () => {
-  const ui = { openEvidence: new Set(['f1']) };
-  const { root } = detailOf(draftSession(), ui);
-  const open = root.find((n) => n.tag === 'details' && n.className === 'evidence').map((d) => Boolean(d.open));
-  assert.deepEqual(open, [true, false]);
+test('issue, recommendation and evidence are always visible for every finding, with no per-finding disclosure', () => {
+  const { root } = detailOf(draftSession());
+  assert.equal(root.find((n) => n.tag === 'details' && n.className === 'evidence').length, 0);
+  assert.equal(root.find((n) => n.tag === 'div' && n.className === 'evidence').length, 2);
+  assert.equal(root.find((n) => n.tag === 'details').filter((n) => n.className === 'suggestions').length, 1);
+  assert.equal(root.find((n) => n.tag === 'details' && n.className === 'suggestions')[0].open, undefined);
+  for (const part of ['Evidence:', 'ev1', 'ev2']) assert.ok(root.textContent.includes(part), part);
 });
 
 test('checkbox and textarea are named by severity and issue, not by "MR comment"', () => {
@@ -214,4 +216,100 @@ test('Run review is disabled with the reason shown when no review skill applies 
   const refs = renderDetail(root, { mr, session: s, profiles, profile: 'frontend', ui: {} }, handlers);
   assert.equal(refs.run.attrs.disabled ?? refs.run.disabled, true);
   assert.match(root.textContent, /no source files changed/);
+});
+
+test('the reason Run review is disabled sits next to the button and is linked with aria-describedby', () => {
+  const s = newSession();
+  s.planned = { selected: [], skipped: [{ skill: 'all review skills', reason: 'no source files changed' }] };
+  const root = new Node('div');
+  const refs = renderDetail(root, { mr, session: s, profiles, profile: 'frontend', ui: {} }, handlers);
+  const note = root.find((n) => n.attrs.id === 'run-reason')[0];
+  assert.match(note.textContent, /Run review is unavailable: no source files changed/);
+  assert.equal(refs.run.attrs['aria-describedby'], 'run-reason');
+  const idx = root.children.indexOf(note);
+  assert.ok(idx > 0 && root.children[idx - 1].className === 'controls');
+});
+
+test('the review panel says which Claude account will see the code, or warns that it is signed out', () => {
+  const root = new Node('div');
+  renderDetail(root, { mr, session: newSession(), profiles, profile: 'frontend', ui: {}, account: { loggedIn: true, orgName: 'Synthetic Org', authMethod: 'claude.ai' }, configDir: 'custom' }, handlers);
+  assert.match(root.find((n) => n.attrs.id === 'claude-account')[0].textContent, /Reviewing as Synthetic Org \(claude\.ai\), custom Claude config folder/);
+  renderDetail(root, { mr, session: newSession(), profiles, profile: 'frontend', ui: {}, account: { loggedIn: false } }, handlers);
+  assert.match(root.find((n) => n.attrs.id === 'claude-account')[0].textContent, /not signed in/);
+  assert.equal(root.find((n) => n.className === 'banner warn').length, 1);
+  renderDetail(root, { mr, session: newSession(), profiles, profile: 'frontend', ui: {} }, handlers);
+  assert.equal(root.find((n) => n.attrs.id === 'claude-account').length, 0);
+});
+
+test('settings list the Claude account and config folder', () => {
+  const settings = new Node('dialog');
+  renderSettings(settings, { status: { version: '0.1.0', glabAuthenticated: true, claudeAvailable: true, claudeAccount: { loggedIn: true, orgName: 'Synthetic Org', authMethod: 'claude.ai' }, configDir: 'default' }, offline: false, config: {}, profiles, ranges: [{ value: '3d', label: 'Last 3 days' }], reviewSkills: [], canReset: true }, handlers);
+  assert.match(settings.find((n) => n.attrs.id === 'settings-account')[0].textContent, /Synthetic Org \(claude\.ai\), default Claude config folder/);
+  assert.equal(settings.find((n) => n.attrs.id === 'prefs-msg')[0].attrs.role, 'status');
+});
+
+test('a humanized comment offers Restore original, which calls back with the finding id', () => {
+  const s = draftSession();
+  s.draft.findings[0].originalComment = 'Original wording';
+  const picked = [];
+  const root = new Node('section');
+  renderDetail(root, { mr, session: s, profiles, profile: 'frontend', ui: {} }, { ...handlers, onRestore: (id) => picked.push(id) });
+  const btn = root.find((n) => n.tag === 'button' && n.textContent === 'Restore original');
+  assert.equal(btn.length, 1);
+  btn[0].click();
+  assert.deepEqual(picked, ['f1']);
+  s.draft.findings[0].comment = 'Original wording';
+  const again = new Node('section');
+  renderDetail(again, { mr, session: s, profiles, profile: 'frontend', ui: {} }, handlers);
+  assert.equal(again.find((n) => n.textContent === 'Restore original').length, 0);
+});
+
+test('Copy comments shows its result next to the button as a status', async () => {
+  const root = new Node('section');
+  const refs = renderDetail(root, { mr, session: draftSession(), profiles, profile: 'frontend', ui: {} }, { ...handlers, onCopy: async () => 'Comments copied.' });
+  assert.equal(refs.copyMsg.attrs.role, 'status');
+  await root.find((n) => n.tag === 'button' && n.textContent === 'Copy comments')[0].handlers.click[0]();
+  assert.equal(refs.copyMsg.textContent, 'Comments copied.');
+});
+
+test('failed comments show readable text, not the raw code', () => {
+  const s = draftSession();
+  s.results.set('f1', { findingId: 'f1', status: 'failed', error: 'head_changed' });
+  const { root } = detailOf(s);
+  assert.match(root.textContent, /Failed: the merge request has new commits/);
+  assert.doesNotMatch(root.textContent, /Failed: head_changed/);
+});
+
+test('focus returns to the same control, or to the progress region, after a re-render but is never stolen', () => {
+  const calls = [];
+  const mk = (attrs, connected) => ({ attrs, isConnected: connected, getAttribute: (k) => attrs[k] ?? null, focus() { calls.push(attrs['data-focus'] ?? attrs.name); } });
+  const body = {};
+  const panel = { contains: (el) => el.inside === true, querySelector: (sel) => (sel === '[data-focus-fallback]' ? mk({ name: 'progress' }, true) : null), focus() { calls.push('panel'); } };
+  const prev = fakeDoc.activeElement;
+  const prevQuery = fakeDoc.querySelector;
+  fakeDoc.body = body;
+  try {
+    const run = { ...mk({ 'data-focus': 'run' }, false), inside: true };
+    fakeDoc.activeElement = run;
+    fakeDoc.querySelector = () => ({ disabled: false, focus: () => calls.push('run-again') });
+    preserveFocus(panel, () => {});
+    assert.deepEqual(calls.splice(0), ['run-again']);
+    fakeDoc.querySelector = () => ({ disabled: true, focus: () => calls.push('disabled') });
+    preserveFocus(panel, () => {});
+    assert.deepEqual(calls.splice(0), ['progress']);
+    fakeDoc.activeElement = { ...mk({}, false), inside: true };
+    preserveFocus(panel, () => {});
+    assert.deepEqual(calls.splice(0), ['progress']);
+    fakeDoc.activeElement = body;
+    preserveFocus(panel, () => {});
+    fakeDoc.activeElement = { ...mk({}, false), inside: false };
+    preserveFocus(panel, () => {});
+    fakeDoc.activeElement = { ...mk({ 'data-focus': 'x' }, true), inside: true };
+    preserveFocus(panel, () => {});
+    assert.deepEqual(calls, []);
+  } finally {
+    fakeDoc.activeElement = prev;
+    fakeDoc.querySelector = prevQuery;
+    delete fakeDoc.body;
+  }
 });

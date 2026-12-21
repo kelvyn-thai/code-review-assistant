@@ -31,7 +31,7 @@ export function normalizeConfig(raw) {
   const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   return {
     gitlabHost: host(r.gitlabHost),
-    defaultProfile: r.defaultProfile in PROFILES ? r.defaultProfile : DEFAULT_CONFIG.defaultProfile,
+    defaultProfile: Object.hasOwn(PROFILES, r.defaultProfile) ? r.defaultProfile : DEFAULT_CONFIG.defaultProfile,
     defaultRange: RANGES.includes(r.defaultRange) ? r.defaultRange : DEFAULT_CONFIG.defaultRange,
     excludedSkills: skillList(r.excludedSkills),
     extraSkills: skillList(r.extraSkills),

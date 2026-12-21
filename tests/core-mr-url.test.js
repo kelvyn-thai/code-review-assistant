@@ -47,6 +47,28 @@ test('extractMrUrls canonicalizes suffix, query, fragment and dedupes keeping or
   assert.deepEqual(extractMrUrls(text), [base, other]);
 });
 
+test('extractMrUrls strips Slack and markdown formatting around a link', () => {
+  for (const wrap of ['`', '*', '_', '~']) {
+    assert.deepEqual(extractMrUrls(`look ${wrap}${base}${wrap} now`), [base], wrap);
+    assert.deepEqual(extractMrUrls(`(${wrap}${base}${wrap}).`), [base], wrap);
+  }
+  assert.deepEqual(extractMrUrls(`*_${base}_*,`), [base]);
+});
+
+test('http and https links to the same merge request are one canonical https link', () => {
+  const plain = base.replace('https:', 'http:');
+  assert.deepEqual(extractMrUrls(`${plain} ${base}`), [base]);
+  assert.deepEqual(extractMrUrls(plain), [base]);
+  assert.equal(parseMrUrl(plain).url, base);
+  assert.deepEqual(dedupeMrs([parseMrUrl(plain), parseMrUrl(base)]).length, 1);
+});
+
+test('project paths with a "-" segment are not merge requests', () => {
+  assert.equal(parseMrUrl('https://gitlab.example.com/acme/web/-/blob/main/merge_requests/19'), null);
+  assert.deepEqual(extractMrUrls('https://gitlab.example.com/acme/web/-/tree/x/-/merge_requests/19'), []);
+  assert.equal(parseMrUrl('https://gitlab.example.com/acme/web/merge_requests/19').iid, 19);
+});
+
 test('extractMrUrls ignores issues and other urls', () => {
   const text = 'https://gitlab.example.com/acme/web/-/issues/3 https://example.com/page https://gitlab.example.com/acme/web/-/pipelines/9';
   assert.deepEqual(extractMrUrls(text), []);

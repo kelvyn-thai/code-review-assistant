@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { fingerprint, fingerprintMarker } from '../src/core/findings.js';
-import { defaultRoutes, gitlabMr, HEAD, HOOK_PATH, makeEnv, MR_API, MR_URL, startServer } from './fixtures/bridge/harness.mjs';
+import { assertSafeGlabArgv, defaultRoutes, gitlabMr, HEAD, HOOK_PATH, makeEnv, markerMac, MR_API, MR_URL, startServer } from './fixtures/bridge/harness.mjs';
 
 const DISCUSSIONS = `${MR_API}/discussions`;
 const mk = (issue, line) => {
@@ -21,6 +21,7 @@ function seed(env, findings = [A, B]) {
 }
 const post = (over = {}) => ({ draftId: 'draft-1', findingIds: [A.id], confirm: true, expectedHeadSha: HEAD, ...over });
 const posts = (env) => env.glabLog().filter((l) => l.method === 'POST');
+const signed = (fp) => fingerprintMarker(fp, markerMac(fp));
 const postRoute = (extra = {}) => ({ method: 'POST', path: `${DISCUSSIONS}$`, out: { id: 'disc-1' }, ...extra });
 
 describe('post_draft', () => {
@@ -46,7 +47,7 @@ describe('post_draft', () => {
     assert.ok(p.argv.includes('--input'));
     const body = JSON.parse(p.body);
     assert.deepEqual(body.position, { position_type: 'text', base_sha: 'b'.repeat(40), start_sha: 'c'.repeat(40), head_sha: HEAD, old_path: HOOK_PATH, new_path: HOOK_PATH, new_line: 4 });
-    assert.ok(body.body.includes(fingerprintMarker(A.id)));
+    assert.ok(body.body.includes(signed(A.id)));
     assert.ok(body.body.includes('Alpha problem'));
     assert.equal(env.state().posted[`${MR.id}#${A.id}`].mode, 'inline');
     assert.ok(!JSON.stringify(p.argv).includes('Alpha'));
@@ -81,10 +82,17 @@ describe('post_draft', () => {
   });
 
   it('skips findings whose marker is already in a live discussion', async () => {
-    env.setRoutes([...defaultRoutes().map((x) => (x.path.includes('discussions') ? { ...x, out: [{ notes: [{ body: `earlier ${fingerprintMarker(A.id)}` }] }] } : x)), postRoute()]);
+    env.setRoutes([...defaultRoutes().map((x) => (x.path.includes('discussions') ? { ...x, out: [{ notes: [{ body: `earlier ${signed(A.id)}` }] }] } : x)), postRoute()]);
     const r = await server.ok('post_draft', post({ findingIds: [A.id, B.id] }));
     assert.deepEqual(r.results.map((x) => x.status), ['skipped_duplicate', 'posted']);
     assert.equal(posts(env).length, 1);
+  });
+
+  it('ignores forged markers: unsigned, wrong signature or signed for another merge request', async () => {
+    const forged = [fingerprintMarker(A.id), fingerprintMarker(A.id, 'f'.repeat(32)), fingerprintMarker(A.id, markerMac(A.id, 'gitlab.example.com|acme/web!99'))];
+    env.setRoutes([...defaultRoutes().map((x) => (x.path.includes('discussions') ? { ...x, out: [{ notes: forged.map((body) => ({ body })) }] } : x)), postRoute()]);
+    const r = await server.ok('post_draft', post());
+    assert.deepEqual(r.results.map((x) => x.status), ['posted']);
   });
 
   it('refuses when the head moved', async () => {
@@ -194,7 +202,7 @@ describe('post_draft', () => {
       const { body } = JSON.parse(p.body);
       assert.doesNotMatch(body, /^\s*\//m);
       assert.doesNotMatch(body, /@[a-z]/);
-      assert.match(body, /<!-- cra:fp=[0-9a-f]{16} -->$/);
+      assert.match(body, /<!-- cra:fp=[0-9a-f]{16}:[0-9a-f]{32} -->$/);
     }
   });
 
@@ -225,8 +233,50 @@ describe('post_draft', () => {
     assert.equal(posts(env).length, 1);
   });
 
-  it('never issues an approve, merge, rebase or close call', async () => {
+  it('only runs allowlisted glab calls: reads of the known paths and the single discussions POST', async () => {
     await server.ok('post_draft', post({ findingIds: [A.id, B.id] }));
-    for (const l of env.glabLog()) assert.doesNotMatch(l.argv.join(' '), /approve|\/merge$|rebase|state_event|--method (PUT|DELETE|PATCH)/);
+    const log = env.glabLog();
+    assert.ok(log.length > 0);
+    for (const l of log) {
+      assertSafeGlabArgv(l.argv);
+      if (l.method === 'POST') assert.ok(l.argv.includes(`${MR_API}/discussions`), l.argv.join(' '));
+    }
+    assert.equal(log.filter((l) => l.method === 'POST').length, 2);
+    assert.throws(() => assertSafeGlabArgv(['api', '--method', 'POST', `${MR_API}/approve`, '--input', '-', '--header', 'Content-Type: application/json']));
+    assert.throws(() => assertSafeGlabArgv(['api', '--method', 'PUT', `${MR_API}/merge`]));
+    assert.throws(() => assertSafeGlabArgv(['api', 'projects/acme%2Fweb/merge_requests/7/notes']));
+  });
+
+  it('moves a damaged state file aside and reports state_corrupt instead of resetting silently', async () => {
+    fs.writeFileSync(path.join(env.configDir, 'state.json'), '{not json');
+    const r = await server.call('post_draft', post());
+    assert.equal(r.data.code, 'state_corrupt');
+    const aside = fs.readdirSync(env.configDir).filter((n) => n.startsWith('state.json.corrupt-'));
+    assert.equal(aside.length, 1);
+    assert.equal(fs.readFileSync(path.join(env.configDir, aside[0]), 'utf8'), '{not json');
+    assert.equal((await server.call('post_draft', post())).data.code, 'unknown_draft');
+  });
+
+  it('does not treat prototype keys as drafts', async () => {
+    for (const draftId of ['constructor', '__proto__', 'toString']) {
+      assert.equal((await server.call('post_draft', post({ draftId }))).data.code, 'unknown_draft', draftId);
+      assert.equal((await server.call('save_draft', { draftId, edits: [] })).data.code, 'unknown_draft', draftId);
+    }
+  });
+
+  it('keeps one signing key with owner-only permissions across restarts', async () => {
+    fs.rmSync(path.join(env.configDir, 'signing.key'));
+    await server.ok('post_draft', post());
+    const file = path.join(env.configDir, 'signing.key');
+    const key = fs.readFileSync(file, 'utf8');
+    assert.match(key, /^[0-9a-f]{64}$/);
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    const marker = JSON.parse(posts(env)[0].body).body.match(/cra:fp=([0-9a-f]+):([0-9a-f]+)/);
+    assert.equal(marker[2], markerMac(marker[1], undefined, key));
+    await server.stop();
+    server = await startServer(env);
+    const again = await server.ok('post_draft', post());
+    assert.deepEqual(again.results.map((x) => x.status), ['skipped_duplicate']);
+    assert.equal(fs.readFileSync(file, 'utf8'), key);
   });
 });

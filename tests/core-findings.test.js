@@ -7,6 +7,7 @@ import {
   fingerprintMarker,
   extractMarkers,
   isDuplicate,
+  verifiedFingerprints,
 } from '../src/core/findings.js';
 import { parseUnifiedDiff } from '../src/core/diff.js';
 
@@ -128,34 +129,58 @@ test('fingerprint is 16 hex characters and does not collide on many similar inpu
   assert.ok(halves.size > 99_000);
 });
 
-test('marker round trip', () => {
+const SIG = 'c'.repeat(32);
+const verify = (fp, sig) => sig === SIG;
+
+test('marker round trip carries the signature', () => {
   const fp = fingerprint({ file: 'a.ts', issue: 'x' });
-  const body = `**Major**\n\ntext\n\n${fingerprintMarker(fp)}`;
-  assert.deepEqual(extractMarkers(body), [fp]);
+  const body = `**Major**\n\ntext\n\n${fingerprintMarker(fp, SIG)}`;
+  assert.deepEqual(extractMarkers(body), [{ fp, sig: SIG }]);
+  assert.deepEqual(extractMarkers(`${fingerprintMarker(fp)}`), [{ fp, sig: '' }]);
   assert.deepEqual(extractMarkers('nothing'), []);
   assert.deepEqual(extractMarkers(undefined), []);
+  assert.deepEqual(verifiedFingerprints(body, verify), [fp]);
+  assert.deepEqual(verifiedFingerprints(fingerprintMarker(fp), verify), []);
+  assert.deepEqual(verifiedFingerprints(fingerprintMarker(fp, 'd'.repeat(32)), verify), []);
 });
 
-test('isDuplicate by marker', () => {
+test('isDuplicate honors only validly signed markers', () => {
   const finding = { file: 'a.ts', line: 3, issue: 'Missing null check on user' };
-  const note = { body: `x\n${fingerprintMarker(fingerprint(finding))}` };
-  assert.equal(isDuplicate(finding, [note]), true);
-  assert.equal(isDuplicate(finding, [{ body: 'unrelated' }]), false);
+  const fp = fingerprint(finding);
+  assert.equal(isDuplicate(finding, [{ body: `x\n${fingerprintMarker(fp, SIG)}` }], { verifyMarker: verify }), true);
+  assert.equal(isDuplicate(finding, [{ body: `x\n${fingerprintMarker(fp)}` }], { verifyMarker: verify }), false);
+  assert.equal(isDuplicate(finding, [{ body: `x\n${fingerprintMarker(fp, 'd'.repeat(32))}` }], { verifyMarker: verify }), false);
+  assert.equal(isDuplicate(finding, [{ body: `x\n${fingerprintMarker(fp, SIG)}` }]), false);
+  assert.equal(isDuplicate(finding, [{ body: 'unrelated' }], { verifyMarker: verify }), false);
   assert.equal(isDuplicate(finding, []), false);
 });
 
-test('isDuplicate by same file and high word overlap', () => {
-  const finding = { file: 'a.ts', line: 3, issue: 'Missing null check on the user object before reading name' };
-  const similar = { body: 'You should add a missing null check on the user object before reading name here', position: { new_path: 'a.ts' } };
-  assert.equal(isDuplicate(finding, [similar]), true);
-  assert.equal(isDuplicate(finding, [{ ...similar, position: { new_path: 'b.ts' } }]), false);
-  assert.equal(isDuplicate(finding, [{ body: 'Looks fine, nice work', position: { new_path: 'a.ts' } }]), false);
+const dup = { file: 'a.ts', line: 10, issue: 'Missing null check on the user object before reading name. It can crash.', evidence: 'const n = user.name.trim();' };
+const similar = 'You should add a missing null check on the user object before reading name here';
+
+test('isDuplicate needs a nearby line for positioned notes', () => {
+  const at = (new_line, new_path = 'a.ts', body = similar) => ({ body, position: { new_path, new_line } });
+  assert.equal(isDuplicate(dup, [at(10)]), true);
+  assert.equal(isDuplicate(dup, [at(13)]), true);
+  assert.equal(isDuplicate(dup, [at(40)]), false);
+  assert.equal(isDuplicate(dup, [{ body: similar, position: { new_path: 'a.ts' } }]), false);
+  assert.equal(isDuplicate(dup, [at(10, 'b.ts')]), false);
+  assert.equal(isDuplicate(dup, [at(10, 'a.ts', 'Looks fine, nice work')]), false);
 });
 
-test('isDuplicate matches MR-level notes that mention the file and accepts plain strings', () => {
-  const finding = { file: 'a.ts', line: 3, issue: 'Missing null check on the user object before reading name' };
-  assert.equal(isDuplicate(finding, ['**Major** `a.ts:3`\n\nMissing null check on the user object before reading name']), true);
-  assert.equal(isDuplicate(finding, ['Missing null check on the user object before reading name']), false);
+test('isDuplicate accepts the evidence text in a same-file note even far from the line', () => {
+  const note = { body: 'Careful: `const n = user.name.trim();` can throw', position: { new_path: 'a.ts', new_line: 80 } };
+  assert.equal(isDuplicate(dup, [note]), true);
+  assert.equal(isDuplicate(dup, [{ ...note, position: { new_path: 'b.ts', new_line: 80 } }]), false);
+});
+
+test('isDuplicate matches general notes only on the evidence text or the key sentence', () => {
+  assert.equal(isDuplicate(dup, ['**Major** `a.ts:3`\n\n' + similar]), false);
+  assert.equal(isDuplicate(dup, [similar]), false);
+  assert.equal(isDuplicate(dup, ['see const n = user.name.trim(); in a.ts']), true);
+  assert.equal(isDuplicate(dup, ['Missing null check on the user object before reading name.']), true);
+  assert.equal(isDuplicate(dup, [{ body: 'Missing null check on the user object before reading name. Please fix' }]), true);
+  assert.equal(isDuplicate({ ...dup, evidence: 'x', issue: 'Short.' }, ['x Short.']), false);
 });
 
 test('fingerprint separates same file and issue with different evidence, not different lines', () => {
