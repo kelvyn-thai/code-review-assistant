@@ -243,7 +243,7 @@ test('the review panel says which Claude account will see the code, or warns tha
 
 test('settings list the Claude account and config folder', () => {
   const settings = new Node('dialog');
-  renderSettings(settings, { status: { version: '1.0.0', glabAuthenticated: true, claudeAvailable: true, claudeAccount: { loggedIn: true, orgName: 'Synthetic Org', authMethod: 'claude.ai' }, configDir: 'default' }, offline: false, config: {}, profiles, ranges: [{ value: '3d', label: 'Last 3 days' }], reviewSkills: [], canReset: true }, handlers);
+  renderSettings(settings, { status: { version: '1.1.0', glabAuthenticated: true, claudeAvailable: true, claudeAccount: { loggedIn: true, orgName: 'Synthetic Org', authMethod: 'claude.ai' }, configDir: 'default' }, offline: false, config: {}, profiles, ranges: [{ value: '3d', label: 'Last 3 days' }], reviewSkills: [], canReset: true }, handlers);
   assert.match(settings.find((n) => n.attrs.id === 'settings-account')[0].textContent, /Synthetic Org \(claude\.ai\), default Claude config folder/);
   assert.equal(settings.find((n) => n.attrs.id === 'prefs-msg')[0].attrs.role, 'status');
 });

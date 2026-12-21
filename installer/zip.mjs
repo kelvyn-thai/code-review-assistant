@@ -18,6 +18,9 @@ export const ZIP_LIMITS = { entries: 2000, entryBytes: 16 * 1024 * 1024, totalBy
 
 const bad = (why) => new CliError(EXIT.INTEGRITY, `Unsafe or unsupported zip: ${why}. Nothing was extracted.`);
 const decoder = new TextDecoder('utf-8', { fatal: true });
+// Control characters, DEL and bidirectional overrides can make a name display as something it is not.
+const UNSAFE_NAME = /[\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+const UNSAFE_NAME_ALL = new RegExp(UNSAFE_NAME.source, 'g');
 
 export function readStoredZip(buf, limits = ZIP_LIMITS) {
   let eocd = -1;
@@ -43,7 +46,6 @@ export function readStoredZip(buf, limits = ZIP_LIMITS) {
   let pos = cdOffset;
   for (let n = 0; n < count; n += 1) {
     if (pos + 46 > cdOffset + cdSize || buf.readUInt32LE(pos) !== 0x02014b50) throw bad('corrupt directory entry');
-    const madeBy = buf.readUInt16LE(pos + 4) >> 8;
     const flags = buf.readUInt16LE(pos + 8);
     const method = buf.readUInt16LE(pos + 10);
     const crc = buf.readUInt32LE(pos + 16);
@@ -65,14 +67,12 @@ export function readStoredZip(buf, limits = ZIP_LIMITS) {
 
     const isDir = name.endsWith('/');
     const rel = isDir ? name.slice(0, -1) : name;
-    if (!safeRel(rel) || /[\x00-\x1f]/.test(rel)) throw bad(`unsafe path "${name.slice(0, 60)}"`);
+    if (!safeRel(rel) || UNSAFE_NAME.test(rel)) throw bad(`unsafe path "${name.replace(UNSAFE_NAME_ALL, '?').slice(0, 60)}"`);
     if (flags & 1) throw bad('encrypted entry');
     if (method !== 0 || size !== storedSize || size === 0xffffffff) throw bad(`entry "${rel}" is compressed or zip64`);
-    if (madeBy === 3) {
-      const type = (attrs >>> 16) & 0o170000;
-      if (type === 0o120000) throw bad(`symlink entry "${rel}"`);
-      if (type !== 0 && type !== (isDir ? 0o040000 : 0o100000)) throw bad(`special file entry "${rel}"`);
-    }
+    const type = (attrs >>> 16) & 0o170000;
+    if (type === 0o120000) throw bad(`symlink entry "${rel}"`);
+    if (type !== 0 && type !== (isDir ? 0o040000 : 0o100000)) throw bad(`special file entry "${rel}"`);
     const key = rel.normalize('NFC').toLowerCase();
     if (seen.has(key)) throw bad(`duplicate entry "${rel}"`);
     seen.add(key);

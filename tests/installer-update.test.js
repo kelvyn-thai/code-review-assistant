@@ -154,6 +154,9 @@ test('rollback refuses a previous version whose files were damaged', async () =>
 });
 
 const GITHUB = 'https://github.com/kelvyn-thai/code-review-assistant/releases/download';
+const GH_CONTENT = 'githubusercontent.com';
+const OTHER_GH_HOST = `raw.${GH_CONTENT}`;
+const origin = (host) => `${new URL(GITHUB).protocol}//${host}`;
 const release = (pkg, over = {}) => ({
   tag_name: `v${pkg.version}`,
   assets: [
@@ -210,6 +213,16 @@ test('a full network update downloads from github release hosts only, verifies, 
   assert.ok(fetch.calls.every((c) => c.redirect === 'manual'));
 });
 
+test('both GitHub release download hosts are accepted', async () => {
+  for (const host of ['objects', 'release-assets']) {
+    const sb = await installedV1();
+    const fetch = fakeFetch(v2, { redirectTo: origin(`${host}.${GH_CONTENT}`) });
+    const r = await sb.run(v1, ['update', '--yes'], { fetch });
+    assert.equal(r.code, 0, `${host}: ${r.text}`);
+    assert.equal(currentVersion(sb), '1.1.0');
+  }
+});
+
 test('declining the network consent or the download does nothing', async () => {
   const sb = await installedV1();
   const fetch = fakeFetch(v2);
@@ -225,6 +238,7 @@ test('network update refuses unexpected hosts, odd assets, oversize downloads an
     ['asset on another host', fakeFetch(v2, { api: release(v2, { assets: [{ name: v2.zipName, size: 10, browser_download_url: `https://evil.example.com/${v2.zipName}` }, { name: 'SHA256SUMS', size: 10, browser_download_url: `${GITHUB}/v1.1.0/SHA256SUMS` }] }) }), 6],
     ['asset of another repository', fakeFetch(v2, { api: release(v2, { assets: [{ name: v2.zipName, size: 10, browser_download_url: `https://github.com/other/repo/releases/download/v1.1.0/${v2.zipName}` }, { name: 'SHA256SUMS', size: 10, browser_download_url: `${GITHUB}/v1.1.0/SHA256SUMS` }] }) }), 6],
     ['redirect to another host', fakeFetch(v2, { redirectTo: 'https://evil.example.com' }), 6],
+    ['redirect to a githubusercontent host that does not serve releases', fakeFetch(v2, { redirectTo: origin(OTHER_GH_HOST) }), 6],
     ['a tag that is not a version', fakeFetch(v2, { api: release(v2, { tag_name: '../../x' }) }), 6],
     ['a download larger than the limit', fakeFetch(v2, { zipLength: 999 * 1024 * 1024 }), 6],
     ['a checksum that does not match', fakeFetch(v2, { sums: `${'0'.repeat(64)}  ${v2.zipName}\n` }), 5],
@@ -234,7 +248,7 @@ test('network update refuses unexpected hosts, odd assets, oversize downloads an
     const r = await sb.run(v1, ['update', '--yes'], { fetch });
     assert.equal(r.code, code, `${label}: ${r.text}`);
     assert.equal(currentVersion(sb), '1.0.0', label);
-    assert.ok(fetch.calls.every((c) => new URL(c.url).hostname !== 'evil.example.com'), label);
+    assert.ok(fetch.calls.every((c) => !['evil.example.com', OTHER_GH_HOST].includes(new URL(c.url).hostname)), label);
   }
 });
 

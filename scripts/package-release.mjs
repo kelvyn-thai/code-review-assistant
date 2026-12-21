@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { crc32 } from '../installer/zip.mjs';
@@ -13,6 +14,21 @@ const walk = (dir) => readdirSync(dir).flatMap((name) => {
   const file = join(dir, name);
   return statSync(file).isDirectory() ? walk(file) : [file];
 });
+
+// Shipped source comes from git's index when there is one, so a stray untracked file in the working tree never reaches a release.
+function sourceFiles(appRoot, base) {
+  let files;
+  try {
+    files = execFileSync('git', ['ls-files', '-z', '--', base], { cwd: appRoot, stdio: ['ignore', 'pipe', 'ignore'] }).toString().split('\0').filter(Boolean);
+    if (!files.length) throw new Error('nothing tracked');
+  } catch {
+    files = walk(join(appRoot, base)).map((file) => relative(appRoot, file).split('\\').join('/'));
+  }
+  for (const rel of [base, ...files]) {
+    for (let at = rel; at !== '.'; at = dirname(at)) if (lstatSync(join(appRoot, at)).isSymbolicLink()) throw new Error(`${at} is a symlink; refusing to package ${base}/ (a link can pull in files from outside the project)`);
+  }
+  return files;
+}
 
 export function createStoredZip(entries) {
   const localParts = [];
@@ -126,7 +142,7 @@ const sortByName = (files) => files.sort((a, b) => (a.name < b.name ? -1 : a.nam
 export function collectPackageFiles({ dist, metadata, appRoot = root }) {
   const rel = (base, file) => relative(base, file).split('\\').join('/');
   const files = walk(dist).map((file) => ({ name: rel(dist, file), data: readFileSync(file) }));
-  for (const base of ['bridge', 'installer']) for (const file of walk(join(appRoot, base))) if (!/(^|\/)\./.test(rel(appRoot, file))) files.push({ name: rel(appRoot, file), data: readFileSync(file) });
+  for (const base of ['bridge', 'installer']) for (const name of sourceFiles(appRoot, base)) if (!/(^|\/)\./.test(name)) files.push({ name, data: readFileSync(join(appRoot, name)) });
   files.push(
     { name: 'package.json', data: readFileSync(join(appRoot, 'package.json')) },
     { name: 'capabilities.json', data: readFileSync(join(appRoot, 'release/capabilities.json')) },

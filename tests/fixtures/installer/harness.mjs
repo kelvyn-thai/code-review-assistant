@@ -94,7 +94,8 @@ export function sandbox(options = {}) {
         out: (l) => out.push(l), err: (l) => err.push(l), isTTY: opt.tty ?? false,
         ask: async (q) => {
           asked.push(q);
-          return answers.shift() ?? 'n';
+          const answer = answers.shift() ?? 'n';
+          return typeof answer === 'function' ? answer() : answer;
         },
         fetch: opt.fetch ?? (() => { throw new Error('network is not allowed in this test'); }),
         now: () => opt.now ?? new Date(), handshakeTimeoutMs: 20_000,

@@ -23,6 +23,17 @@ test('rejects symlink and special-file entries', () => {
   rejects(rawZip([{ name: 'fifo', data: '', mode: 0o010644 }]), /special file/);
 });
 
+test('rejects symlink mode bits whatever system the archive claims to come from', () => {
+  for (const host of [0, 10, 19]) rejects(rawZip([{ name: 'link', data: '/etc/hosts', mode: 0o120777, host }]), /symlink/);
+  assert.equal(readStoredZip(rawZip([{ name: 'plain.txt', data: 'x', mode: 0, host: 0 }])).length, 1);
+});
+
+test('rejects names with DEL or bidirectional control characters, and does not echo them', () => {
+  for (const ch of ['\x7f', '\u202e', '\u200f', '\u2066', '\u061c']) {
+    assert.throws(() => readStoredZip(rawZip([{ name: `a${ch}gpj.exe`, data: 'x' }])), (e) => e.exitCode === 5 && /unsafe path/.test(e.message) && !e.message.includes(ch));
+  }
+});
+
 test('rejects duplicate entries, including ones that differ only by case', () => {
   rejects(rawZip([{ name: 'a.txt', data: '1' }, { name: 'a.txt', data: '2' }]), /duplicate/);
   rejects(rawZip([{ name: 'a.txt', data: '1' }, { name: 'A.TXT', data: '2' }]), /duplicate/);

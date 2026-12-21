@@ -2,8 +2,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ACCOUNT_REMINDER, prerequisiteChecks, printChecks, result } from './checks.mjs';
-import { currentEntry, entryState, readClientConfig } from './client-config.mjs';
-import { linkTarget, readRecord } from './install.mjs';
+import { currentEntry, entryHash, entryState, readClientConfig } from './client-config.mjs';
+import { desiredEntry, linkTarget, readRecord } from './install.mjs';
 import { verifyManifest } from './package-files.mjs';
 import { CliError, EXIT, clean, isPlain } from './util.mjs';
 
@@ -72,7 +72,7 @@ function judgeHandshake(replies, version) {
 }
 
 export async function runDoctor(ctx, flags, P) {
-  const { checks } = await prerequisiteChecks(ctx, P);
+  const { checks, bins } = await prerequisiteChecks(ctx, P);
   let record = null;
   try {
     record = readRecord(P);
@@ -107,11 +107,13 @@ export async function runDoctor(ctx, flags, P) {
       checks.push(result('entry', 'FAIL', 'Claude Desktop config entry', e.message));
     }
     if (files.ok) {
-      const entry = record.entry;
+      // install.json is only a file on disk: the handshake never runs a command read from it, it rebuilds the entry install would write.
+      const entry = desiredEntry(ctx, P, bins);
+      if (entryHash(entry) !== record.entrySha256) checks.push(result('entry-paths', 'WARN', 'Recorded entry', 'node, claude or glab is now found at a different path than at install time; the handshake below uses the paths found now', 'Run install again to refresh the Claude Desktop entry.'));
       try {
         const replies = await handshake({
           command: entry.command, args: entry.args,
-          env: { PATH: ctx.env.PATH ?? '', HOME: P.home, LANG: ctx.env.LANG ?? 'en_US.UTF-8', ...(ctx.env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: ctx.env.CLAUDE_CONFIG_DIR } : {}), ...entry.env, CRA_CONFIG_DIR: P.configDir },
+          env: { PATH: ctx.env.PATH ?? '', HOME: P.home, LANG: ctx.env.LANG ?? 'en_US.UTF-8', ...(ctx.env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: ctx.env.CLAUDE_CONFIG_DIR } : {}), ...Object.fromEntries(Object.entries(entry.env).filter(([, v]) => v)), CRA_CONFIG_DIR: P.configDir },
           timeoutMs: ctx.handshakeTimeoutMs,
         });
         checks.push(...judgeHandshake(replies, record.version));
@@ -121,7 +123,7 @@ export async function runDoctor(ctx, flags, P) {
     } else checks.push(result('bridge', 'WARN', 'Bridge handshake', 'skipped because the installed files failed verification'));
   }
   checks.push(result('artifact', 'WARN', 'Artifact and Slack consent', 'cannot be checked from here', 'Open the published page and look at Settings: it shows the bridge status. Slack connection and the consent click happen inside Claude.'));
-  ctx.out('Code Review Assistant doctor (read-only: no GitLab or Slack data is fetched, nothing is written)');
+  ctx.out('Code Review Assistant doctor (checks only: no GitLab or Slack data is fetched and nothing is installed or edited; on an installed copy the bridge is started once and, as on every start, sets its config folder to owner-only access)');
   printChecks(ctx, checks);
   const failed = checks.filter((c) => c.status === 'FAIL').length;
   const warned = checks.filter((c) => c.status === 'WARN').length;

@@ -34,7 +34,8 @@ Open Claude (the desktop app with Claude Code, or Claude Code in a terminal), pa
 Please install the Code Review Assistant for me. Get the latest release (not the main branch) from https://github.com/kelvyn-thai/code-review-assistant/releases and check its checksum. Then read the INSTALL.md inside the package and follow it.
 Check what is missing on my computer and tell me in plain words how to get it.
 Ask me before you change any existing settings.
-Never show my sign-in details or tokens.
+Never show my sign-in details or tokens, never type them for me, and never click Allow for me.
+Do not use sudo. Keep the Artifact private: never share it or make it public.
 Guide me step by step through the sign-ins and the Artifact setup.
 At the end, give me a status report of what works and what I still need to do.
 ```
@@ -60,11 +61,11 @@ Configuration is yours alone: the bridge keeps it in `~/.config/code-review-assi
 - `npm test`, `npm run build`
 - `npm run demo` serves the page with a fake runtime and synthetic data
 - `node scripts/package-release.mjs --validate-only`, `./scripts/scan-release.sh`, `npm run check:capabilities`
-- `npm run build && npm run package:release` builds the install package (zip and `SHA256SUMS`) in `release-assets/`
+- `npm run build && npm run package:release` builds the install package (zip and `SHA256SUMS`) in `release-assets/`. From a git checkout only tracked files under `bridge/` and `installer/` are packaged, and a symlink there fails the build
 
 ## Status
 
-Version 1.0.0. Verified with automated tests and a fake-runtime demo in a real browser. The tests build the `claude` command line and prompt and run them against a fake `claude`; they do not prove that a real model resists prompt injection.
+Version 1.1.0. Verified with automated tests and a fake-runtime demo in a real browser. The tests build the `claude` command line and prompt and run them against a fake `claude`; they do not prove that a real model resists prompt injection.
 
 OBSERVED once on 2026-12-21 (manual run, not part of CI): the real `claude` CLI and a fake `glab` with synthetic data. A planted `CLAUDE.md` and `.claude/settings.json` in the merge request were skipped and never written to disk, a hook canary file was not created, a planted instruction in the description was not followed, and the finding was anchored to the right added line. Probes with the real CLI (synthetic content) showed that, with `--setting-sources project` in an empty folder, a skill copied to `.claude/skills/<name>` loads (including one that lives only in `~/.agents/skills`), a user skill that was not copied is "Unknown skill", `Read` of a file outside the repository folder is refused, and a project hook does not run under `disableAllHooks`. In the smoke the humanize run loaded `humanizer` and `caveman`, but the rewrite was discarded because it changed backticked identifiers, so the original comment was kept. No real merge request was reviewed or posted to. The live Artifact path (`host:cra-bridge`, the Slack tool shapes) still needs a person to run [docs/uat.md](docs/uat.md); until then it is unverified.
 

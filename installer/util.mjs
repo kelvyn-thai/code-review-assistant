@@ -43,7 +43,8 @@ export function findExecutable(name, pathEnv = '') {
     try {
       if (fs.statSync(file).isFile()) {
         fs.accessSync(file, fs.constants.X_OK);
-        return file;
+        // Version managers put a per-shell symlinked folder on PATH that disappears later; the folder's real path is stable, while the file itself stays unresolved so a package manager's own link (updated on upgrade) is kept.
+        return path.join(fs.realpathSync(dir), name);
       }
     } catch {}
   }

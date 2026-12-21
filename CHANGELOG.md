@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.0]
 
 One-step onboarding.
 
@@ -11,6 +11,7 @@ One-step onboarding.
 - `update` checks the latest GitHub release only after consent, verifies the SHA-256 exactly, reads the zip with a strict stored-zip reader (no absolute paths, `..`, symlinks, duplicates or oversize entries), keeps the previous version for `update --rollback` and prunes the rest. `update --from <zip> --checksums <SHA256SUMS>` works offline.
 - `uninstall` removes only our entry and install folder; `--purge` is a separate confirmation for review config, state and signing key.
 - The release zip is now a full install package: `bridge/`, `installer/`, `package.json` and a `manifest.json` with a SHA-256 per file, besides the page, `capabilities.json`, `INSTALL.md`, `LICENSE` and `version.json`. `scripts/scan-release.sh` also allows the official glab install page and GitHub's release asset host.
+- Installer hardening after review: install refuses a non-empty folder it did not create (marker file `.code-review-assistant`), and pruning and uninstall delete only its own version folders, link and marker; home, links to it and its ancestors are refused as install or config folder; `--yes` no longer covers replacing a foreign `cra-bridge` entry or `--purge` (new `--replace-existing` and `--confirm-purge`); a foreign entry is shown as command name and counts only; the Desktop config is re-read before the write, a symlinked config keeps its link, backups are mode 0600, and a config with a number that cannot be re-saved exactly is refused; doctor never runs a command from `install.json`; update redirects are limited to three exact hosts; the zip reader rejects symlink bits from any host and DEL or bidi characters in names; packaging ships only git-tracked files and refuses symlinks under `bridge/` and `installer/`.
 - README: Quick install with a copy-and-paste AI prompt, a no-AI path and the unavoidable manual steps. New `docs/installer.md`.
 
 ## [1.0.0]
