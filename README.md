@@ -21,7 +21,7 @@ A Claude Artifact page is the interface. A small local bridge runs on your machi
 - Node 20 or newer
 - `glab` (the GitLab CLI) signed in to your GitLab host (`glab auth login`)
 - Claude Code (`claude`) signed in to the Claude account you are allowed to use for the code you review
-- The `review-codes-*` skills you want to use, plus `humanizer` and `caveman` for comment polishing (all optional; missing ones are reported). The bridge finds them in `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`), `~/.agents/skills` and `~/.codex/skills` (the first folder wins on a name clash; symlinks are fine) and copies only the skills a run needs into that run's own folder
+- The `review-codes-*` skills you want to use, plus `humanizer` and `caveman` for comment polishing (all optional; missing ones are reported). The bridge finds them in `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`), `~/.agents/skills` and `~/.codex/skills` (the first folder wins on a name clash; a symlinked skill folder works, but symlinks nested inside a skill are not copied) and copies only the skills a run needs into that run's own folder
 - A Claude plan that supports Artifacts, the Slack connector and local MCP servers in the Claude desktop app
 
 ## Install
