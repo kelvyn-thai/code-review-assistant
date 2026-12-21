@@ -14,7 +14,8 @@ const MAX_SUMS_BYTES = 64 * 1024;
 const MAX_REDIRECTS = 5;
 const TAG = /^v\d+\.\d+\.\d+$/;
 
-const hostAllowed = (u, first) => u.href.startsWith(`https://${u.hostname}/`) && (first === 'api' ? u.hostname === 'api.github.com' : u.hostname === 'github.com' || u.hostname.endsWith('.githubusercontent.com'));
+const ASSET_HOSTS = ['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'];
+const hostAllowed = (u, first) => u.href.startsWith(`https://${u.hostname}/`) && (first === 'api' ? u.hostname === 'api.github.com' : ASSET_HOSTS.includes(u.hostname));
 const netError = (message) => new CliError(EXIT.NETWORK, `${message} Nothing was changed.`);
 
 async function readCapped(res, max) {
@@ -77,7 +78,7 @@ export function checksumFor(sumsText, name) {
 }
 
 async function networkConsent(ctx, flags, what) {
-  ctx.out(`This contacts GitHub (api.github.com, github.com and its release download hosts) to ${what}. No account, token or personal data is sent.`);
+  ctx.out(`This contacts GitHub (api.github.com, github.com, objects.githubusercontent.com and release-assets.githubusercontent.com) to ${what}. No account, token or personal data is sent.`);
   if (!(await confirm(ctx, flags, 'Continue?'))) throw declined();
 }
 

@@ -2,17 +2,41 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { artifactGuide, artifactSetupMarkdown, readCapabilities } from './artifact.mjs';
-import { backupPathFor, buildEntry, commitConfig, currentEntry, entryDiff, entryHash, entryState, normalizesFormatting, readClientConfig, showEntry, SERVER_NAME, withEntry } from './client-config.mjs';
+import { assertLossless, backupPathFor, buildEntry, commitConfig, currentEntry, entryHash, entryState, foreignSummary, normalizesFormatting, readClientConfig, showEntry, SERVER_NAME, withEntry } from './client-config.mjs';
 import { clientConfigPath, ACCOUNT_REMINDER, prerequisiteChecks, printChecks } from './checks.mjs';
 import { ARTIFACT_DIR, isArtifactSource, loadPackage, verifyManifest } from './package-files.mjs';
 import { CliError, EXIT, SEMVER, compareVersions, confirm, declined, isPlain, rand, sha256, writeFileAtomic } from './util.mjs';
+
+export const MARKER = '.code-review-assistant';
+const STAGING = '.staging-';
+const ownVersionEntry = (name) => SEMVER.test(name) || name.startsWith(STAGING);
+
+// Symlinks are resolved on the part of the path that exists, so a link to the home folder is caught too.
+function realish(target) {
+  const rest = [];
+  for (let cur = path.resolve(target); ; cur = path.dirname(cur)) {
+    try {
+      return path.join(fs.realpathSync(cur), ...rest);
+    } catch {
+      if (path.dirname(cur) === cur) return path.resolve(target);
+      rest.unshift(path.basename(cur));
+    }
+  }
+}
+
+export function holdsHome(dir, home) {
+  const [d, h] = [realish(dir), realish(home)];
+  return h === d || h.startsWith(d.endsWith(path.sep) ? d : d + path.sep);
+}
 
 export function resolvePaths(ctx, flags) {
   const home = ctx.env.HOME || os.homedir();
   const defaultConfigDir = path.join(home, '.config', 'code-review-assistant');
   const installDir = path.resolve(flags['install-dir'] ?? path.join(home, '.local', 'share', 'code-review-assistant'));
-  if (installDir === path.parse(installDir).root || installDir === path.resolve(home)) throw new CliError(EXIT.USAGE, `Refusing to use ${installDir} as the install folder. Pick a dedicated folder.`);
   const configDir = path.resolve(flags['config-dir'] ?? ctx.env.CRA_CONFIG_DIR ?? defaultConfigDir);
+  for (const [dir, label] of [[installDir, 'install'], [configDir, 'config']]) {
+    if (holdsHome(dir, home)) throw new CliError(EXIT.USAGE, `Refusing to use ${dir} as the ${label} folder: it is your home folder or contains it. Pick a dedicated folder.`);
+  }
   return {
     home, installDir, defaultConfigDir, configDir,
     versionsDir: path.join(installDir, 'versions'),
@@ -30,7 +54,7 @@ export function adoptRecordPaths(P, flags) {
   const abs = (v) => typeof v === 'string' && path.isAbsolute(v) ? path.resolve(v) : null;
   const installDir = flags['install-dir'] ? null : abs(record?.installDir);
   const clientConfig = flags['client-config'] ? null : abs(record?.clientConfig);
-  const safe = installDir && installDir !== path.parse(installDir).root && installDir !== path.resolve(P.home);
+  const safe = installDir && !holdsHome(installDir, P.home);
   return {
     ...P,
     ...(safe ? { installDir, versionsDir: path.join(installDir, 'versions'), currentLink: path.join(installDir, 'current') } : {}),
@@ -50,15 +74,16 @@ export function readRecord(P) {
   try {
     record = JSON.parse(text);
   } catch {}
-  if (!isPlain(record) || record.schemaVersion !== 1 || typeof record.version !== 'string' || !SEMVER.test(record.version) || !isPlain(record.entry)) {
+  const version = (v) => typeof v === 'string' && SEMVER.test(v);
+  if (!isPlain(record) || record.schemaVersion !== 1 || !version(record.version) || !(record.previousVersion == null || version(record.previousVersion)) || !isPlain(record.entry)) {
     throw new CliError(EXIT.REFUSED, `${P.recordFile} is damaged. Move it aside and run install again; your Claude Desktop config was not touched.`);
   }
   return record;
 }
 
 export function writeRecord(P, record) {
-  fs.mkdirSync(P.configDir, { recursive: true, mode: 0o700 });
-  fs.chmodSync(P.configDir, 0o700);
+  // An existing folder keeps the access its owner chose; only one made here is tightened.
+  if (fs.mkdirSync(P.configDir, { recursive: true, mode: 0o700 })) fs.chmodSync(P.configDir, 0o700);
   writeFileAtomic(P.recordFile, `${JSON.stringify(record, null, 2)}\n`, 0o600);
 }
 
@@ -96,7 +121,7 @@ function writeInto(root, rel, data) {
 
 function stage(P, pkg) {
   fs.mkdirSync(P.versionsDir, { recursive: true });
-  const tmp = path.join(P.versionsDir, `.staging-${pkg.version}-${rand()}`);
+  const tmp = path.join(P.versionsDir, `${STAGING}${pkg.version}-${rand()}`);
   try {
     const capabilities = readCapabilities(pkg.root);
     for (const [rel, digest] of Object.entries(pkg.manifest.files)) {
@@ -124,12 +149,35 @@ function place(P, version, tmp) {
   fs.rmSync(old, { recursive: true, force: true });
 }
 
-export function prune(P, keep) {
-  let names = [];
+const names = (dir) => {
   try {
-    names = fs.readdirSync(P.versionsDir);
-  } catch {}
-  for (const n of names) if (!keep.includes(n)) fs.rmSync(path.join(P.versionsDir, n), { recursive: true, force: true });
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+};
+
+// Only names this installer creates are ever deleted, so a folder that also holds other things keeps them.
+export function prune(P, keep = []) {
+  for (const n of names(P.versionsDir)) if (ownVersionEntry(n) && !keep.includes(n)) fs.rmSync(path.join(P.versionsDir, n), { recursive: true, force: true });
+}
+
+export function installDirState(P, record = null) {
+  let found;
+  try {
+    found = fs.readdirSync(P.installDir);
+  } catch (e) {
+    return e.code === 'ENOENT' ? 'missing' : 'foreign';
+  }
+  if (!found.length) return 'empty';
+  return found.includes(MARKER) || record?.installDir === P.installDir ? 'ours' : 'foreign';
+}
+
+export function desiredEntry(ctx, P, bins) {
+  return buildEntry({
+    node: ctx.execPath, serverPath: path.join(P.currentLink, 'bridge', 'server.mjs'), claudeBin: bins.claude, glabBin: bins.glab,
+    configDir: P.configDir === P.defaultConfigDir ? undefined : P.configDir,
+  });
 }
 
 const sameFile = (a, b) => {
@@ -150,19 +198,20 @@ export async function runInstall(ctx, flags, P, pkgRoot) {
   if (record && compareVersions(pkg.version, record.version) < 0) {
     throw new CliError(EXIT.REFUSED, `Version ${record.version} is installed and this package is ${pkg.version}. To go back to the previous version use: update --rollback`);
   }
+  if (installDirState(P) === 'foreign') {
+    throw new CliError(EXIT.REFUSED, `Refusing to install into ${P.installDir}: it is not empty and was not created by this installer (no ${MARKER} file). Pick a new, empty folder with --install-dir. If an older copy of this app lives there, run uninstall first. Nothing was changed.`);
+  }
   let linkKind = null;
   try {
     linkKind = fs.lstatSync(P.currentLink).isSymbolicLink() ? 'link' : 'other';
   } catch {}
   if (linkKind === 'other') throw new CliError(EXIT.REFUSED, `${P.currentLink} exists and is not a link made by this installer. Move it aside and run again.`);
 
-  const desired = buildEntry({
-    node: ctx.execPath, serverPath: path.join(P.currentLink, 'bridge', 'server.mjs'), claudeBin: bins.claude, glabBin: bins.glab,
-    configDir: P.configDir === P.defaultConfigDir ? undefined : P.configDir,
-  });
+  const desired = desiredEntry(ctx, P, bins);
   const desiredSha = entryHash(desired);
   const cfg = readClientConfig(P.clientConfig);
   const state = entryState(cfg, desired, record?.entrySha256);
+  if (state !== 'identical') assertLossless(cfg);
   const versionDir = path.join(P.versionsDir, pkg.version);
   const filesOk = fs.existsSync(versionDir) && verifyManifest(versionDir, { strict: true }).ok && sameFile(path.join(versionDir, 'manifest.json'), path.join(pkgRoot, 'manifest.json'));
   const linkOk = linkTarget(P) === path.join('versions', pkg.version);
@@ -175,7 +224,7 @@ export async function runInstall(ctx, flags, P, pkgRoot) {
   if (!linkOk) changes.push(`point ${P.currentLink} at versions/${pkg.version}`);
   if (state === 'absent') changes.push(`add mcpServers["${SERVER_NAME}"] to ${P.clientConfig}${cfg.exists ? '' : ' (the file does not exist and will be created)'}`);
   if (state === 'ours') changes.push(`update mcpServers["${SERVER_NAME}"] in ${P.clientConfig}`);
-  if (state === 'foreign') changes.push(`REPLACE the existing mcpServers["${SERVER_NAME}"] in ${P.clientConfig}, which this installer did not write`);
+  if (state === 'foreign') changes.push(`REPLACE the existing mcpServers["${SERVER_NAME}"] in ${P.clientConfig}, which this installer did not write (with --yes this also needs --replace-existing)`);
   if (!recordOk) changes.push(`write the install record ${P.recordFile}`);
 
   if (!changes.length) {
@@ -190,20 +239,24 @@ export async function runInstall(ctx, flags, P, pkgRoot) {
     ctx.out(`Entry to write under mcpServers["${SERVER_NAME}"] (paths only, no credentials):`);
     ctx.out(showEntry(desired));
     if (state === 'foreign') {
-      ctx.out('The existing entry differs from the one this installer wrote. Difference (- existing, + new):');
-      ctx.out(entryDiff(currentEntry(cfg), desired));
+      ctx.out(`The existing entry was not written by this installer: ${foreignSummary(currentEntry(cfg))}. It would be replaced by the entry above; the backup keeps the original.`);
     }
-    if (normalizesFormatting(cfg)) ctx.out(`Note: the file will be re-saved with its ${cfg.indent === '\t' ? 'tab' : `${cfg.indent.length}-space`} indent; all other content is kept and the backup keeps the original text.`);
+    if (normalizesFormatting(cfg)) ctx.out(`Note: the file will be re-saved with its ${cfg.indent === '\t' ? 'tab' : `${cfg.indent.length}-space`} indent; every other key and value is kept, but numbers written in an unusual form (1.0, 1e3, very long decimals) may be reformatted. The backup keeps the original text.`);
   }
   if (flags['dry-run']) {
     ctx.out('Dry run: nothing was changed.');
     return EXIT.OK;
   }
+  const mayReplace = state !== 'foreign' || flags['replace-existing'];
+  if (!mayReplace && flags.yes) throw new CliError(EXIT.REFUSED, `--yes does not cover replacing a "${SERVER_NAME}" entry this installer did not write. Check the entry in ${P.clientConfig}, then add --replace-existing to replace it. Nothing was changed.`);
   if (!(await confirm(ctx, flags, 'Apply this plan?'))) throw declined();
-  if (state === 'foreign' && !flags.yes && !(await confirm(ctx, flags, `Replace the existing "${SERVER_NAME}" entry shown above?`))) throw declined();
+  if (!mayReplace && !(await confirm(ctx, {}, `Replace the existing "${SERVER_NAME}" entry described above?`))) throw declined();
 
   const previousLink = linkTarget(P);
   const previousRecord = fs.existsSync(P.recordFile) ? fs.readFileSync(P.recordFile) : null;
+  fs.mkdirSync(P.installDir, { recursive: true });
+  const marker = path.join(P.installDir, MARKER);
+  if (!fs.existsSync(marker)) fs.writeFileSync(marker, 'This folder belongs to the Code Review Assistant installer. Uninstall removes only what the installer put here.\n', { mode: 0o644 });
   if (!filesOk) place(P, pkg.version, stage(P, pkg));
   if (!linkOk) switchCurrent(P, pkg.version);
   const backup = backupPlan ?? record?.backup ?? null;

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildEntry, commitConfig, entryDiff, entryHash, entryState, normalizesFormatting, readClientConfig, showEntry, withEntry } from '../installer/client-config.mjs';
+import { buildEntry, commitConfig, entryHash, entryState, foreignSummary, normalizesFormatting, readClientConfig, showEntry, withEntry } from '../installer/client-config.mjs';
 import { redact, writeFileAtomic } from '../installer/util.mjs';
 
 const entry = (over = {}) => buildEntry({ node: '/n/node', serverPath: '/i/current/bridge/server.mjs', claudeBin: '/b/claude', glabBin: '/b/glab', ...over });
@@ -66,14 +66,14 @@ test('entryState tells our entry, a changed entry and a foreign entry apart', ()
   assert.equal(entryHash({ b: 1, a: { d: 1, c: 2 } }), entryHash({ a: { c: 2, d: 1 }, b: 1 }));
 });
 
-test('commitConfig backs up first (same bytes and mode), then replaces atomically', () => {
+test('commitConfig backs up first (same bytes, owner-only), then replaces atomically', () => {
   const original = `${JSON.stringify(FOREIGN, null, 2)}\n`;
   const file = write(original, 0o640);
   const cfg = readClientConfig(file);
   const backup = commitConfig(cfg, withEntry(cfg, entry()), { now: new Date('2026-01-02T03:04:05.678Z') });
   assert.match(backup, /\.cra-backup-20260102T030405678Z$/);
   assert.equal(readFileSync(backup, 'utf8'), original);
-  assert.equal(statSync(backup).mode & 0o777, 0o640);
+  assert.equal(statSync(backup).mode & 0o777, 0o600);
   assert.equal(statSync(file).mode & 0o777, 0o640);
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).mcpServers['cra-bridge'].command, '/n/node');
   assert.deepEqual(readdirSync(join(file, '..')).filter((n) => n.includes('.cra-tmp-')), []);
@@ -106,15 +106,67 @@ test('writeFileAtomic applies the requested mode', () => {
   assert.equal(statSync(file).mode & 0o777, 0o600);
 });
 
-test('a foreign entry is shown without its environment values, tokens or emails', () => {
+test('showEntry hides environment values, tokens and emails', () => {
   const planted = ['gh', 'p_', 'abcdefghijklmnop1234'].join('');
-  const foreign = { command: 'x', args: ['--who', 'person@example.com'], env: { API_TOKEN: planted, CRA_CLAUDE_BIN: '/b/claude' } };
-  const shown = showEntry(foreign) + entryDiff(foreign, entry());
+  const shown = showEntry({ command: 'x', args: ['--who', 'person@example.com'], env: { API_TOKEN: planted, CRA_CLAUDE_BIN: '/b/claude' } });
   assert.doesNotMatch(shown, new RegExp(`${planted}|person@example`));
   assert.match(shown, /<hidden>/);
   assert.match(shown, /\/b\/claude/);
-  assert.match(entryDiff(foreign, entry()), /^- /m);
-  assert.match(entryDiff(foreign, entry()), /^\+ /m);
+});
+
+test('an entry we did not write is described by command name and counts only, never by argument or environment values', () => {
+  const summary = foreignSummary({ command: '/opt/tools/npx', args: ['--header', 'plain-looking-credential-value'], env: { API_TOKEN: 'another-plain-value', B: '2' } });
+  assert.equal(summary, 'command "npx", 2 argument(s), 2 environment variable(s); values are not shown');
+  assert.doesNotMatch(summary, /plain-looking|another-plain|opt\/tools|API_TOKEN/);
+  assert.match(foreignSummary({ command: 7 }), /command "unknown", 0 argument\(s\), 0 environment/);
+  assert.match(foreignSummary('text'), /command "unknown"/);
+});
+
+test('a number JSON cannot hold exactly makes the file read-only for the installer', () => {
+  for (const [text, lossy] of [['{"id": 12345678901234567890}', true], ['{"n": 1e999}', true], ['{"n": -9007199254740993}', true], ['{"s": "12345678901234567890", "n": 9007199254740991, "f": 1.5e3}', false]]) {
+    const file = write(text);
+    const cfg = readClientConfig(file);
+    assert.equal(Boolean(cfg.lossy), lossy, text);
+    if (lossy) assert.throws(() => withEntry(cfg, entry()), (e) => e.exitCode === 3 && /too large to be re-saved exactly/.test(e.message));
+    else assert.doesNotThrow(() => withEntry(cfg, entry()));
+  }
+});
+
+test('a linked config is written at its target and stays a link, with the backup beside the target', () => {
+  const real = write(`${JSON.stringify(FOREIGN, null, 2)}\n`);
+  const link = join(tmp(), 'claude_desktop_config.json');
+  fs.symlinkSync(real, link);
+  const cfg = readClientConfig(link);
+  const backup = commitConfig(cfg, withEntry(cfg, entry()));
+  assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+  assert.equal(fs.lstatSync(real).isSymbolicLink(), false);
+  assert.deepEqual(JSON.parse(readFileSync(real, 'utf8')).mcpServers['cra-bridge'], entry());
+  assert.equal(fs.realpathSync(join(backup, '..')), fs.realpathSync(join(real, '..')));
+  assert.deepEqual(readdirSync(join(link, '..')), ['claude_desktop_config.json']);
+
+  const dangling = join(tmp(), 'claude_desktop_config.json');
+  fs.symlinkSync(join(tmp(), 'gone.json'), dangling);
+  assert.throws(() => readClientConfig(dangling), (e) => e.exitCode === 3 && /link to a file that does not exist/.test(e.message));
+  assert.equal(fs.lstatSync(dangling).isSymbolicLink(), true);
+});
+
+test('commitConfig refuses when the file changed, appeared or vanished after it was read', () => {
+  const file = write('{"a":1}\n');
+  const cfg = readClientConfig(file);
+  writeFileSync(file, '{"a":2}\n');
+  assert.throws(() => commitConfig(cfg, withEntry(cfg, entry())), (e) => e.exitCode === 3 && /changed while this command was running/.test(e.message));
+  assert.equal(readFileSync(file, 'utf8'), '{"a":2}\n');
+  assert.deepEqual(readdirSync(join(file, '..')), ['claude_desktop_config.json']);
+
+  const missing = readClientConfig(join(tmp(), 'new.json'));
+  writeFileSync(missing.file, '{}');
+  assert.throws(() => commitConfig(missing, withEntry(missing, entry())), (e) => e.exitCode === 3);
+  assert.equal(readFileSync(missing.file, 'utf8'), '{}');
+
+  const gone = readClientConfig(write('{}\n'));
+  fs.rmSync(gone.file);
+  assert.throws(() => commitConfig(gone, withEntry(gone, entry())), (e) => e.exitCode === 3);
+  assert.equal(fs.existsSync(gone.file), false);
 });
 
 test('redact hides emails and token-looking strings', () => {

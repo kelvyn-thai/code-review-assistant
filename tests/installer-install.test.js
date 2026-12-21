@@ -1,6 +1,6 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { entryHash } from '../installer/client-config.mjs';
 import { REPO_ROOT, makePackage, sandbox } from './fixtures/installer/harness.mjs';
@@ -22,6 +22,8 @@ const walk = (d) => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).fla
 const snapshot = (dir) => Object.fromEntries(walk(dir).map((f) => [f, lstatSync(f).isSymbolicLink() ? `-> ${readlinkSync(f)}` : readFileSync(f, 'utf8')]));
 const FOREIGN_CONFIG = { mcpServers: { other: { command: 'x', args: ['y'] } }, globalShortcut: 'Ctrl+Space' };
 
+const realBin = (file) => path.join(realpathSync(path.dirname(file)), path.basename(file));
+
 test('fresh install copies the runtime, switches current, registers the bridge and records it', async () => {
   const sb = box();
   const r = await sb.run(pkg, ['install', '--yes']);
@@ -29,7 +31,7 @@ test('fresh install copies the runtime, switches current, registers the bridge a
   assert.equal(readlinkSync(sb.current()), path.join('versions', '1.0.0'));
   for (const f of ['bridge/server.mjs', 'src/core/config.js', 'installer/cra.mjs', 'manifest.json', 'version.json', 'LICENSE', 'package.json', 'index.html']) assert.equal(existsSync(sb.current(f)), true, f);
   const entry = sb.readClient().mcpServers['cra-bridge'];
-  assert.deepEqual(entry, { command: process.execPath, args: [sb.current('bridge/server.mjs')], env: { CRA_CLAUDE_BIN: sb.env.claudeBin, CRA_GLAB_BIN: sb.env.glabBin, CRA_CONFIG_DIR: sb.configDir } });
+  assert.deepEqual(entry, { command: process.execPath, args: [sb.current('bridge/server.mjs')], env: { CRA_CLAUDE_BIN: realBin(sb.env.claudeBin), CRA_GLAB_BIN: realBin(sb.env.glabBin), CRA_CONFIG_DIR: sb.configDir } });
   const record = sb.record();
   assert.equal(record.schemaVersion, 1);
   assert.equal(record.version, '1.0.0');
@@ -123,8 +125,8 @@ test('a cra-bridge entry this installer did not write needs explicit confirmatio
   const refused = await sb.run(pkg, ['install']);
   assert.equal(refused.code, 4);
   assert.match(refused.out, /REPLACE the existing/);
-  assert.match(refused.out, /\/somewhere\/else\.mjs/);
-  assert.doesNotMatch(refused.text, new RegExp(token));
+  assert.match(refused.out, /command "node", 1 argument\(s\), 1 environment variable\(s\); values are not shown/);
+  assert.doesNotMatch(refused.text, new RegExp(`${token}|somewhere|else\\.mjs`));
   assert.deepEqual(snapshot(path.dirname(sb.clientConfig)), before);
 
   const declined = await sb.run(pkg, ['install'], { tty: true, answers: ['y', 'n'] });
@@ -343,7 +345,8 @@ test('an entry changed since install is only removed after a separate confirmati
   sb.writeClient(config);
   const kept = await sb.run(pkg, ['uninstall'], { tty: true, answers: ['y', 'n'] });
   assert.equal(kept.code, 0, kept.text);
-  assert.match(kept.out, /--my-flag/);
+  assert.match(kept.out, /changed since install \(now: command "node", 2 argument\(s\)/);
+  assert.doesNotMatch(kept.text, /--my-flag/);
   assert.equal(sb.readClient().mcpServers['cra-bridge'].args.includes('--my-flag'), true);
   assert.equal(existsSync(sb.installDir), false);
 
@@ -381,8 +384,9 @@ test('install works on top of what an earlier uninstall or failure left behind',
   writeFileSync(path.join(sb.installDir, 'versions', '1.0.0', 'bridge', 'server.mjs'), 'stale');
   mkdirSync(path.join(sb.installDir, 'versions', '.staging-1.0.0-dead'), { recursive: true });
   symlinkSync('versions/0.9.0', sb.current());
+  writeFileSync(path.join(sb.installDir, '.code-review-assistant'), '');
   sb.writeClient({ mcpServers: { 'cra-bridge': { command: 'gone' }, other: { command: 'x' } } });
-  const r = await sb.run(pkg, ['install', '--yes']);
+  const r = await sb.run(pkg, ['install', '--yes', '--replace-existing']);
   assert.equal(r.code, 0, r.text);
   assert.equal(readFileSync(sb.current('bridge/server.mjs'), 'utf8'), pkg.files.get('bridge/server.mjs').toString());
   assert.deepEqual(readdirSync(path.join(sb.installDir, 'versions')), ['1.0.0']);

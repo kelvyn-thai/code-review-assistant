@@ -13,7 +13,7 @@ import { CliError, EXIT, readJsonFile, redact } from './util.mjs';
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const COMMANDS = ['install', 'doctor', 'update', 'uninstall', 'status', 'artifact-prompt'];
 const VALUE_FLAGS = ['client-config', 'install-dir', 'config-dir', 'from', 'checksums'];
-const BOOL_FLAGS = ['yes', 'dry-run', 'check', 'rollback', 'purge', 'help', 'version'];
+const BOOL_FLAGS = ['yes', 'dry-run', 'check', 'rollback', 'purge', 'confirm-purge', 'replace-existing', 'help', 'version'];
 
 export const USAGE = `Code Review Assistant installer (macOS and Linux, Node 20 or newer, no dependencies)
 
@@ -21,17 +21,21 @@ Usage: node installer/cra.mjs <command> [flags]
 
 Commands
   install           Copy the bridge into a versioned folder and register it with Claude Desktop
-  doctor            Check prerequisites, sign-ins, installed files and the bridge (read-only)
+  doctor            Check prerequisites, sign-ins, installed files and the bridge (installs and edits nothing)
   update            Update from the latest GitHub release, or offline with --from and --checksums
                       --check     only look up the latest version
                       --rollback  switch back to the previous version
   uninstall         Remove the bridge entry, the install folder and the install record
                       --purge     also delete review config, state and signing key
+                                  (with --yes this also needs --confirm-purge)
   status            Show what is installed
   artifact-prompt   Print the prompt that has Claude publish the page as a private Artifact
 
 Flags
   --yes               Accept the plan without asking (required when there is no terminal)
+  --replace-existing  Also replace or remove a "cra-bridge" entry this installer did not
+                      write or that was changed since install (--yes alone refuses, exit 3)
+  --confirm-purge     Also accept the permanent deletion that --purge lists
   --dry-run           Show exactly what would change and change nothing
   --client-config P   Claude Desktop config file to edit (default depends on the OS)
   --install-dir P     Install folder (default ~/.local/share/code-review-assistant)
@@ -41,7 +45,8 @@ Flags
 
 Exit codes
   0 success or nothing to do     1 a check or prerequisite failed   2 usage error
-  3 refused to touch unsafe state (invalid config JSON, downgrade, not a release package)
+  3 refused to touch unsafe state (invalid config JSON, downgrade, not a release package,
+    a folder that is not ours, or --yes without --replace-existing / --confirm-purge)
   4 confirmation needed or declined   5 integrity failure (checksum, manifest, unsafe zip)
   6 network failure   70 unexpected error
 `;

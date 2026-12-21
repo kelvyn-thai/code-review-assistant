@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { CliError, EXIT, isPlain, redact, sha256, writeFileAtomic } from './util.mjs';
+import { CliError, EXIT, clean, isPlain, redact, sha256, writeFileAtomic } from './util.mjs';
 
 export const SERVER_NAME = 'cra-bridge';
 export const KEEP_BACKUPS = 5;
@@ -15,12 +15,30 @@ export function buildEntry({ node, serverPath, claudeBin, glabBin, configDir }) 
   return { command: node, args: [serverPath], env };
 }
 
-export function readClientConfig(file) {
+// A number JSON.parse cannot hold exactly would be silently changed by re-saving the file.
+// shortcut: catches unsafe integers and overflow only, not decimals with more digits than a double keeps; upgrade to a source-preserving parser if that ever matters.
+function lossyNumber(body) {
+  const literals = body.replace(/"(?:[^"\\]|\\.)*"/g, '""').match(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) ?? [];
+  return literals.some((n) => !Number.isFinite(Number(n)) || (/^-?\d+$/.test(n) && !Number.isSafeInteger(Number(n))));
+}
+
+export function assertLossless(cfg) {
+  if (cfg.lossy) throw new CliError(EXIT.REFUSED, `${cfg.file} contains a number too large to be re-saved exactly, so it was not touched. Edit the "${SERVER_NAME}" entry by hand, or write that number as text.`);
+}
+
+export function readClientConfig(given) {
+  let file = given;
   let text;
   try {
+    // A linked config (dotfiles setups) is edited at its target, so the link survives the atomic rename.
+    if (fs.lstatSync(given).isSymbolicLink()) file = fs.realpathSync(given);
     text = fs.readFileSync(file, 'utf8');
   } catch (e) {
-    if (e.code !== 'ENOENT') throw new CliError(EXIT.REFUSED, `Cannot read ${file} (${e.code}). Nothing was changed.`);
+    let dangling = false;
+    try {
+      dangling = fs.lstatSync(given).isSymbolicLink();
+    } catch {}
+    if (e.code !== 'ENOENT' || dangling) throw new CliError(EXIT.REFUSED, dangling ? `${given} is a link to a file that does not exist, so it was not touched.` : `Cannot read ${given} (${e.code}). Nothing was changed.`);
     return { file, exists: false, data: {}, indent: '  ', eol: '\n', finalNewline: true, bom: false, mode: 0o600, text: '' };
   }
   const bom = text.startsWith('\uFEFF');
@@ -36,7 +54,7 @@ export function readClientConfig(file) {
   if (!isPlain(data)) throw new CliError(EXIT.REFUSED, `${file} does not contain a JSON object, so it was not touched.`);
   if (Object.hasOwn(data, 'mcpServers') && !isPlain(data.mcpServers)) throw new CliError(EXIT.REFUSED, `"mcpServers" in ${file} is not an object, so the file was not touched.`);
   return {
-    file, exists: true, data, text, bom,
+    file, exists: true, data, text, bom, lossy: lossyNumber(body),
     indent: /^([ \t]+)"/m.exec(body)?.[1] ?? '  ',
     eol: body.includes('\r\n') ? '\r\n' : '\n',
     finalNewline: body === '' || /\n$/.test(body),
@@ -62,6 +80,7 @@ export function entryState(cfg, desired, recordedSha) {
 }
 
 export function withEntry(cfg, entry) {
+  assertLossless(cfg);
   const data = structuredClone(cfg.data);
   if (entry) {
     data.mcpServers ??= {};
@@ -76,10 +95,11 @@ export function showEntry(entry) {
   return redact(JSON.stringify(safe, null, 2));
 }
 
-export function entryDiff(oldEntry, newEntry) {
-  const a = oldEntry === undefined ? [] : showEntry(oldEntry).split('\n');
-  const b = newEntry === undefined ? [] : showEntry(newEntry).split('\n');
-  return [...a.filter((l) => !b.includes(l)).map((l) => `- ${l}`), ...b.map((l) => (a.includes(l) ? `  ${l}` : `+ ${l}`))].join('\n');
+// An entry someone else wrote can carry credentials in its arguments or environment, so only its shape is shown.
+export function foreignSummary(entry) {
+  const command = typeof entry?.command === 'string' ? clean(path.basename(entry.command), 60) : '';
+  const count = (v) => (Array.isArray(v) ? v.length : isPlain(v) ? Object.keys(v).length : 0);
+  return `command "${command || 'unknown'}", ${count(entry?.args)} argument(s), ${count(entry?.env)} environment variable(s); values are not shown`;
 }
 
 const BACKUP = '.cra-backup-';
@@ -99,12 +119,21 @@ export function backupPathFor(file, now) {
 }
 
 export function commitConfig(cfg, text, { now = new Date(), io = fs } = {}) {
+  let onDisk = null;
+  try {
+    onDisk = fs.readFileSync(cfg.file, 'utf8');
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
+  // The plan was confirmed against cfg.text; another program (Claude Desktop itself) may have saved the file since.
+  if (onDisk !== (cfg.exists ? cfg.text : null)) throw new CliError(EXIT.REFUSED, `${cfg.file} changed while this command was running, so it was not written. Run the command again to see a fresh plan.`);
   fs.mkdirSync(path.dirname(cfg.file), { recursive: true });
   let backup = null;
   if (cfg.exists) {
     backup = backupPathFor(cfg.file, now);
     fs.copyFileSync(cfg.file, backup, fs.constants.COPYFILE_EXCL);
-    fs.chmodSync(backup, cfg.mode);
+    // The config can hold other servers' credentials, so a copy is never more readable than owner-only.
+    fs.chmodSync(backup, 0o600);
   }
   writeFileAtomic(cfg.file, text, cfg.mode, io);
   pruneBackups(cfg.file);
