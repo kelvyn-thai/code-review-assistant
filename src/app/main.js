@@ -50,6 +50,11 @@ function notices() {
       { text: 'Add a local MCP server named cra-bridge in Claude Desktop that runs', code: 'node bridge/server.mjs' },
       { text: 'Restart Claude Desktop and open this page in the Claude app. Local servers are not reachable from a browser tab.' }], repo: true, retry: 'Check again' });
   }
+  // Claude Desktop keeps running the bridge it started with, so an update only takes effect after a restart.
+  const pageVersion = $('app-version').textContent.replace(/^v/, '');
+  if (app.bridge !== 'offline' && app.bridgeVersion && pageVersion && app.bridgeVersion !== pageVersion) {
+    list.push({ id: 'stale', tone: 'warn', title: 'Restart Claude Desktop', message: `The bridge still running is version ${app.bridgeVersion}, but this page is ${pageVersion}. Some actions, such as cancelling a review, will not work until you quit and reopen Claude Desktop.` });
+  }
   if (app.slack !== 'ok' && app.slack !== 'unknown') list.push({ id: 'slack', tone: 'info', title: 'Slack unavailable', message: CHANNEL_NOTICE[app.slack] ?? 'Slack could not be read. Paste merge request links below instead.', retry: 'Try Slack again' });
   if (app.running) list.push({ id: 'running', tone: 'info', title: 'A review is already running', message: `${app.running.label}: ${progressText(app.running)} ${elapsedLabel(Date.now() - app.running.startedAt)} so far. This page did not start it, so its result will not appear here. Run the review again after it ends.`, retry: 'Cancel that review' });
   return list;
@@ -345,6 +350,7 @@ async function loadChannels() {
 function rememberAccount(status) {
   app.account = status?.claudeAccount ?? null;
   app.configDir = status?.configDir ?? '';
+  app.bridgeVersion = status?.version ?? '';
 }
 
 async function checkBridge() {
