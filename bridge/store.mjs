@@ -64,6 +64,23 @@ export function createStore(dir = process.env.CRA_CONFIG_DIR || path.join(homedi
     chmodSync(file, 0o600);
     return fresh;
   };
+  // Review history has its own file, so a damaged or reset state.json never takes it along.
+  const reviews = () => {
+    const file = path.join(dir, 'reviews.json');
+    let text;
+    try {
+      text = readFileSync(file, 'utf8');
+    } catch (e) {
+      if (e.code === 'ENOENT') return {};
+      throw new BridgeError('state_corrupt', 'The review history file could not be read');
+    }
+    try {
+      const r = JSON.parse(text);
+      if (r && typeof r === 'object' && !Array.isArray(r)) return r;
+    } catch {}
+    renameSync(file, `${file}.corrupt-${Date.now()}`);
+    return {};
+  };
   const mac = (scope, fp) => createHmac('sha256', key()).update(`${scope}\n${fp}`).digest('hex').slice(0, 32);
 
   return {
@@ -89,6 +106,23 @@ export function createStore(dir = process.env.CRA_CONFIG_DIR || path.join(homedi
       write('state.json', s);
     },
     isPosted: (scope, fp) => Object.hasOwn(state().posted, `${scope}#${fp}`),
+    // One entry per reviewed head commit of a merge request, or null when it was never reviewed.
+    getReviews(key) {
+      const r = reviews();
+      return Object.hasOwn(r, key) ? plain(r[key]) : null;
+    },
+    markReviewed(key, sha, info) {
+      const r = reviews();
+      r[key] = { ...(Object.hasOwn(r, key) ? plain(r[key]) : {}), [sha]: { ...info, at: Date.now() } };
+      write('reviews.json', r);
+    },
+    markNotified(key, sha) {
+      const r = reviews();
+      if (!Object.hasOwn(r, key) || !Object.hasOwn(plain(r[key]), sha)) return false;
+      r[key][sha] = { ...r[key][sha], notify: 'sent', notifiedAt: Date.now() };
+      write('reviews.json', r);
+      return true;
+    },
     markPosted(scope, fp, info) {
       const s = state();
       s.posted[`${scope}#${fp}`] = { ...info, at: Date.now() };

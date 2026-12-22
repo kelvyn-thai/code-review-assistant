@@ -7,6 +7,7 @@
     "uses": [
       "mcp:Slack/slack_list_user_channels",
       "mcp:Slack/slack_read_channel",
+      "mcp:Slack/slack_send_message",
       "mcp:host:cra-bridge/bridge_status",
       "mcp:host:cra-bridge/get_config",
       "mcp:host:cra-bridge/save_config",
@@ -16,7 +17,8 @@
       "mcp:host:cra-bridge/review_start",
       "mcp:host:cra-bridge/review_status",
       "mcp:host:cra-bridge/save_draft",
-      "mcp:host:cra-bridge/post_draft"
+      "mcp:host:cra-bridge/post_draft",
+      "mcp:host:cra-bridge/mark_notified"
     ]
   }
 }

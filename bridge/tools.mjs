@@ -20,6 +20,8 @@ export function createTools({ version, store, glab, claude, mrs, review, publish
         version, glabAuthenticated: await glab.authenticated(), gitlabHost: await glab.resolveHost(),
         claudeAvailable: await claude.available(), claudeAccount: await claude.account(),
         configDir: process.env.CLAUDE_CONFIG_DIR ? 'custom' : 'default', config: store.getConfig(),
+        // The page refuses to post through a bridge without this: 1.4.0 would add the follow-up as a GitLab comment.
+        followUp: 'slack',
       }),
     },
     get_config: { description: 'Read the saved configuration.', annotations: READ, inputSchema: obj(), run: async () => store.getConfig() },
@@ -94,9 +96,17 @@ export function createTools({ version, store, glab, claude, mrs, review, publish
       },
     },
     post_draft: {
-      description: 'Post selected, included findings of a stored draft to GitLab, then one follow-up note to the author when enabled. Requires confirm true.', annotations: WRITE,
-      inputSchema: obj({ draftId: str, findingIds: strs, confirm: { type: 'boolean' }, expectedHeadSha: str }, ['draftId', 'findingIds', 'confirm', 'expectedHeadSha']),
+      description: 'Post selected, included findings of a stored draft to GitLab as review comments and, when all of them are posted, record the merge request as reviewed at this commit. Requires confirm true.', annotations: WRITE,
+      inputSchema: obj({ draftId: str, findingIds: strs, confirm: { type: 'boolean' }, expectedHeadSha: str, slack: obj({ channelId: str, threadTs: str }) }, ['draftId', 'findingIds', 'confirm', 'expectedHeadSha']),
       run: (args) => publisher.post(args),
+    },
+    mark_notified: {
+      description: 'Record that the Slack follow-up for a reviewed commit was sent. Only updates local history.', annotations: WRITE,
+      inputSchema: obj({ reviewKey: str, headSha: str }, ['reviewKey', 'headSha']),
+      run: async ({ reviewKey, headSha }) => {
+        if (typeof reviewKey !== 'string' || typeof headSha !== 'string' || !store.markNotified(reviewKey, headSha)) throw new BridgeError('unknown_review', 'No recorded review for that merge request commit');
+        return { notify: 'sent' };
+      },
     },
   };
   return tools;

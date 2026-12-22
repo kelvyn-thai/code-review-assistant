@@ -61,3 +61,43 @@ describe('store posted marks', () => {
     assert.equal(store.isPosted('two.example.com|acme/web!7', 'abcd'), false);
   });
 });
+
+describe('store review history', () => {
+  let dir;
+  const KEY = 'tester|gitlab.example.com|42!7';
+  const file = () => path.join(dir, 'reviews.json');
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cra-store-')); });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it('keeps one entry per reviewed head, owner-only, and survives a new store and a damaged state file', () => {
+    const store = createStore(dir);
+    assert.equal(store.getReviews(KEY), null);
+    store.markReviewed(KEY, 'aaaaaaa', { notify: 'pending' });
+    store.markReviewed(KEY, 'bbbbbbb', { notify: 'off' });
+    assert.deepEqual(Object.keys(store.getReviews(KEY)), ['aaaaaaa', 'bbbbbbb']);
+    assert.equal(fs.statSync(file()).mode & 0o777, 0o600);
+    fs.writeFileSync(path.join(dir, 'state.json'), '{broken');
+    assert.throws(() => createStore(dir).checkState(), (e) => e.code === 'state_corrupt');
+    assert.equal(createStore(dir).getReviews(KEY).aaaaaaa.notify, 'pending');
+  });
+
+  it('marks a recorded head as notified and refuses anything else, including inherited keys', () => {
+    const store = createStore(dir);
+    store.markReviewed(KEY, 'aaaaaaa', { notify: 'pending', slack: { channelId: 'C0123456789', threadTs: '1.1' } });
+    assert.equal(store.markNotified(KEY, 'bbbbbbb'), false);
+    assert.equal(store.markNotified('__proto__', 'constructor'), false);
+    assert.equal(store.markNotified(KEY, 'toString'), false);
+    assert.equal(store.markNotified(KEY, 'aaaaaaa'), true);
+    const saved = store.getReviews(KEY).aaaaaaa;
+    assert.deepEqual([saved.notify, saved.slack.threadTs, typeof saved.notifiedAt], ['sent', '1.1', 'number']);
+  });
+
+  it('moves a damaged history file aside instead of failing every call', () => {
+    fs.writeFileSync(file(), '[1,2');
+    const store = createStore(dir);
+    assert.equal(store.getReviews(KEY), null);
+    assert.equal(fs.readdirSync(dir).filter((n) => n.startsWith('reviews.json.corrupt-')).length, 1);
+    store.markReviewed(KEY, 'aaaaaaa', { notify: 'pending' });
+    assert.equal(store.getReviews(KEY).aaaaaaa.notify, 'pending');
+  });
+});

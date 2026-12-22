@@ -1,12 +1,12 @@
 import { resolveRange } from '../core/date-range.js';
 import { countOtherLinks, extractMrUrls } from '../core/mr-url.js';
-import { DEFAULT_FOLLOW_UP } from '../core/follow-up.js';
+import { DEFAULT_FOLLOW_UP, renderFollowUp } from '../core/follow-up.js';
 import { PROFILES } from '../core/skills.js';
 import { connectorCaller } from '../adapters/connector.js';
 import { stateStore } from '../adapters/storage.js';
 import { bridgeClient, isBridgeOffline, pollReview } from '../adapters/bridge.js';
 import { slackClient, UNVERIFIED } from '../adapters/slack.js';
-import { RANGE_PRESETS, UNASSIGNED, newSession, assigneesOf, filterByAssignee, mergeMrs, selectAll, postableIds, postSummary, editsFor, applyPostResults, followUpNote, followUpText, describeError, describePostError, describeSave, hasUnpostedWork, commentProblems, commentsText, countLabel, elapsedLabel, normalizePrefs, parseExcluded, mrLabel, ignoredLinksNote } from './state.js';
+import { RANGE_PRESETS, UNASSIGNED, HISTORY_FILTERS, newSession, assigneesOf, filterByAssignee, filterByHistory, historyOf, threadOf, notifyNotice, mergeMrs, selectAll, postableIds, postSummary, editsFor, applyPostResults, followUpText, describeError, describePostError, describeSave, hasUnpostedWork, commentProblems, commentsText, countLabel, elapsedLabel, normalizePrefs, parseExcluded, mrLabel, ignoredLinksNote } from './state.js';
 import { renderBanner, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, updateCounts, openDialog, closeDialog, preserveFocus, focusOutcome, progressText, h } from './view.js';
 
 const $ = (id) => document.getElementById(id);
@@ -19,7 +19,7 @@ const CHANNEL_NOTICE = {
 };
 
 const app = {
-  mrs: [], sessions: new Map(), selectedId: null, checked: new Set(), channels: [], profile: 'frontend', config: null,
+  mrs: [], sessions: new Map(), selectedId: null, checked: new Set(), channels: [], profile: 'frontend', config: null, history: 'pending', slackSent: new Set(),
   bridge: 'unknown', running: null, slack: 'unknown', prefs: normalizePrefs(null), ui: { skillsOpen: false, suggestionsOpen: false }, refs: {}, busy: false, account: null, configDir: '', runningChecked: false,
 };
 let bridge;
@@ -62,7 +62,7 @@ function notices() {
 }
 const renderNotices = () => renderBanner($('banner'), notices(), { onRetry: (id) => (id === 'bridge' ? checkBridge() : id === 'running' ? cancelJob(app.running.jobId) : loadChannels()) });
 
-const visibleMrs = () => filterByAssignee(app.mrs, app.prefs.assignee);
+const visibleMrs = () => filterByHistory(filterByAssignee(app.mrs, app.prefs.assignee), app.history, app.selectedId);
 const checkedVisible = () => {
   const visible = new Set(visibleMrs().map((m) => m.id));
   return [...app.checked].filter((id) => visible.has(id));
@@ -87,7 +87,7 @@ function drawAll() {
 
 function drawDetail() {
   const mr = selectedMr();
-  app.refs = renderDetail($('detail'), { mr, session: mr ? sessionOf(mr.id) : null, profiles: PROFILE_OPTIONS, profile: app.profile, ui: app.ui, extraSkills: app.config?.extraSkills ?? [], account: app.account, configDir: app.configDir }, detailHandlers);
+  app.refs = renderDetail($('detail'), { mr, session: mr ? sessionOf(mr.id) : null, profiles: PROFILE_OPTIONS, profile: app.profile, ui: app.ui, extraSkills: app.config?.extraSkills ?? [], account: app.account, configDir: app.configDir, canNotify: Boolean(app.config?.followUpEnabled && threadOf(mr) && mr && sessionOf(mr.id).notice?.status !== 'owner_not_found') }, detailHandlers);
 }
 const renderDetailPanel = () => preserveFocus($('detail'), drawDetail);
 
@@ -130,8 +130,10 @@ async function planFor(id) {
 
 const detailHandlers = {
   onProfile: (p) => { app.profile = p; if (app.selectedId) planFor(app.selectedId); },
+  onNotify: () => notifyOwner(app.selectedId),
   onRun: () => {
     const s = sessionOf(app.selectedId);
+    if (!hasUnpostedWork(s) && historyOf(selectedMr()) === 'reviewed') return ask({ title: 'Review this commit again?', text: 'You already posted a review for this commit. Comments already on GitLab are not posted twice.', confirm: 'Run review again' }, () => runReview(app.selectedId));
     if (!hasUnpostedWork(s)) return runReview(app.selectedId);
     return ask({ title: 'Run the review again?', text: 'This replaces the current draft, including your edits and any comments not yet posted. Comments already on GitLab stay there.', confirm: 'Run review again' }, () => runReview(app.selectedId));
   },
@@ -212,7 +214,7 @@ async function runReview(id) {
   if (!mr) return;
   const s = sessionOf(id);
   if (s.phase === 'running') return;
-  Object.assign(s, { phase: 'running', stage: 'starting', detail: '', jobId: null, startedAt: Date.now(), error: null, postError: null, followUpSent: false, draft: null, baseline: null, outcome: null, results: new Map(), selected: new Set() });
+  Object.assign(s, { phase: 'running', stage: 'starting', detail: '', jobId: null, startedAt: Date.now(), error: null, postError: null, notice: null, draft: null, baseline: null, outcome: null, results: new Map(), selected: new Set() });
   say('manual-msg', '');
   renderAll();
   try {
@@ -249,7 +251,7 @@ function openConfirm() {
   const s = sessionOf(mr.id);
   const dialog = $('confirm-dialog');
   const summary = postSummary(s);
-  renderConfirm(dialog, { mr, summary, followUp: followUpText(app.config, mr, s) }, { onCancel: () => closeDialog(dialog), onConfirm: () => { closeDialog(dialog); postComments(mr.id); } });
+  renderConfirm(dialog, { mr, summary, followUp: followUpText(app.config, mr) }, { onCancel: () => closeDialog(dialog), onConfirm: () => { closeDialog(dialog); postComments(mr.id); } });
   openDialog(dialog);
 }
 
@@ -264,16 +266,24 @@ async function postComments(id) {
   updateCounts(app.refs, s);
   let step = 'save';
   try {
+    // Asked fresh each time: Claude Desktop keeps an older bridge running until it is restarted.
+    const status = await viaBridge(() => bridge.status());
+    rememberAccount(status);
+    if (status?.followUp !== 'slack') throw Object.assign(new Error('bridge is older than the page'), { code: 'bridge_outdated' });
     await viaBridge(() => bridge.saveDraft(s.draft.draftId, editsFor(s)));
     step = 'post';
-    const { results, followUp } = await viaBridge(() => bridge.postDraft(s.draft.draftId, ids, s.draft.headSha));
+    const { results, review, recordFailed } = await viaBridge(() => bridge.postDraft(s.draft.draftId, ids, s.draft.headSha, threadOf(app.mrs.find((m) => m.id === id))));
     applyPostResults(s, results);
-    const note = followUpNote(s, followUp);
+    // Looked up after the call: a refresh may have replaced the row, and the review belongs to the commit that was posted.
+    const mr = app.mrs.find((m) => m.id === id);
+    if (review && mr) Object.assign(mr, { review, headSha: s.draft.headSha });
+    const note = recordFailed ? ' The comments are on GitLab, but the bridge could not record this review, so it still shows as pending and no Slack follow-up was sent.' : '';
     const count = (st) => results.filter((r) => r.status === st).length;
     const failed = count('failed');
     const headMoved = results.some((r) => r.error === 'head_changed');
     if (headMoved) s.postError = describePostError({ code: 'head_changed' }, 'post');
-    s.outcome = { tone: failed || followUp?.status === 'failed' ? 'warn' : 'ok', text: `${count('posted')} posted, ${count('skipped_duplicate')} skipped as duplicates, ${failed} failed.${failed && !headMoved ? ' Failed comments stay selected so you can retry them.' : ''}${note}` };
+    s.outcome = { tone: failed || recordFailed ? 'warn' : 'ok', text: `${count('posted')} posted, ${count('skipped_duplicate')} skipped as duplicates, ${failed} failed.${failed && !headMoved ? ' Failed comments stay selected so you can retry them.' : ''}${note}` };
+    if (review?.notify === 'pending') await notifyOwner(id, false);
   } catch (e) {
     s.postError = describePostError(e, step);
   }
@@ -282,18 +292,65 @@ async function postComments(id) {
   if (app.selectedId === id) focusOutcome($('detail'));
 }
 
-async function resolveAndAdd(urls, label, ignored = 0) {
+// Replies in the Slack thread the link came from. Only for a review the bridge recorded, and never to GitLab.
+async function notifyOwner(id, redraw = true) {
+  const mr = app.mrs.find((m) => m.id === id);
+  const s = sessionOf(id);
+  const review = mr?.review;
+  if (review?.status !== 'reviewed' || review.notify !== 'pending' || !review.key || s.notifying) return;
+  const thread = threadOf(mr);
+  if (!thread) { s.notice = notifyNotice('no_thread'); if (redraw) renderAll(); return; }
+  s.notifying = true;
+  if (redraw) renderDetailPanel();
+  const sentKey = `${review.key}@${mr.headSha}`;
+  try {
+    // A reply that went out but was not recorded is only recorded on retry, not sent again.
+    if (!app.slackSent.has(sentKey)) {
+      const owner = await slack.findOwner({ poster: mr.slack?.poster, author: mr.author, authorName: mr.authorName });
+      if (!owner) { s.notice = notifyNotice('owner_not_found'); return; }
+      await slack.sendReply(thread, renderFollowUp(app.config?.followUpTemplate || DEFAULT_FOLLOW_UP, `<@${owner}>`));
+      app.slackSent.add(sentKey);
+    }
+    try {
+      await viaBridge(() => bridge.markNotified(review.key, mr.headSha));
+      review.notify = 'sent';
+      s.notice = notifyNotice('sent');
+    } catch (e) {
+      s.notice = notifyNotice('unrecorded', describeError(e).message);
+    }
+  } catch (e) {
+    s.notice = notifyNotice('failed', describeError(e).message);
+  } finally {
+    s.notifying = false;
+    if (redraw) renderAll();
+  }
+}
+
+// Says why a found merge request is not in the list, so the default filter never looks like a failed search.
+const hiddenNote = (mrs) => {
+  const n = app.history === 'pending' ? mrs.filter((m) => historyOf(m) === 'reviewed').length : 0;
+  return n ? ` ${n} already reviewed: choose Show: Reviewed to see ${n === 1 ? 'it' : 'them'}.` : '';
+};
+
+async function resolveAndAdd(urls, label, ignored = 0, sources = null) {
   if (!urls.length) { say('manual-msg', `No merge request links found.${ignoredLinksNote(ignored)}`); return; }
   say('manual-msg', `Resolving ${urls.length} ${urls.length === 1 ? 'link' : 'links'}…`);
   try {
     const { mrs = [], errors = [] } = await viaBridge(() => bridge.resolveMrs(urls));
     const known = new Set(app.mrs.map((m) => m.id));
     const added = mrs.filter((m) => !known.has(m.id)).length;
+    // Refreshed data replaces the row, so the thread a link was found in is carried over.
+    for (const m of mrs) {
+      m.slack = sources?.get(m.url) ?? app.mrs.find((x) => x.id === m.id)?.slack ?? null;
+      // A finished post belongs to its commit: on a new head the row goes back to what the history says.
+      const s = app.sessions.get(m.id);
+      if (s?.phase === 'posted' && s.draft?.headSha !== m.headSha) app.sessions.delete(m.id);
+    }
     app.mrs = mergeMrs(app.mrs, mrs);
     const bad = errors.map((e) => `${e.url} (${describeError({ code: e.code }).message})`);
     const already = mrs.length - added;
-    say('manual-msg', `${label}${added ? `${added} new merge ${added === 1 ? 'request' : 'requests'} added.` : 'No new merge requests.'}${already ? ` ${already} already in the list.` : ''}${bad.length ? ` Skipped: ${bad.join('; ')}` : ''}${ignoredLinksNote(ignored)}`);
-    if (!app.selectedId && mrs.length) app.selectedId = mrs[0].id;
+    say('manual-msg', `${label}${added ? `${added} new merge ${added === 1 ? 'request' : 'requests'} added.` : 'No new merge requests.'}${already ? ` ${already} already in the list.` : ''}${hiddenNote(mrs)}${bad.length ? ` Skipped: ${bad.join('; ')}` : ''}${ignoredLinksNote(ignored)}`);
+    if (!app.selectedId) app.selectedId = visibleMrs()[0]?.id ?? null;
     renderAll();
     if (app.selectedId && !sessionOf(app.selectedId).planned) planFor(app.selectedId);
   } catch (e) {
@@ -333,7 +390,7 @@ async function findFromSlack(ev) {
       found.truncated ? `Read the newest ${found.messageCount} messages only. ` : '',
       found.undated ? `${found.undated} ${found.undated === 1 ? 'message' : 'messages'} had no date and ${found.undated === 1 ? 'was' : 'were'} skipped. ` : '',
     ].join('');
-    await resolveAndAdd(found.urls, notes);
+    await resolveAndAdd(found.urls, notes, 0, found.sources);
   } catch (e) {
     app.slack = e.code ?? 'error';
     renderNotices();
@@ -441,7 +498,7 @@ async function runChecked() {
     for (const [i, id] of queue.entries()) {
       const mr = app.mrs.find((m) => m.id === id);
       const s = sessionOf(id);
-      if (!mr || s.phase === 'running' || s.phase === 'posted' || hasUnpostedWork(s)) continue;
+      if (!mr || s.phase === 'running' || s.phase === 'posted' || hasUnpostedWork(s) || historyOf(mr) === 'reviewed') continue;
       app.selectedId = id;
       if (!s.planned) await planFor(id);
       if (s.planned && !s.planned.selected.length) {
@@ -522,6 +579,7 @@ async function start() {
     }
     renderAll();
   });
+  $('history').addEventListener('change', (e) => { app.history = HISTORY_FILTERS.includes(e.target.value) ? e.target.value : 'pending'; renderAll(); });
   $('find-form').addEventListener('submit', findFromSlack);
   $('manual-form').addEventListener('submit', (e) => { e.preventDefault(); const text = $('manual').value; resolveAndAdd(extractMrUrls(text), '', countOtherLinks(text)); });
   $('settings-btn').addEventListener('click', openSettings);

@@ -16,7 +16,7 @@ Prerequisites: `glab` signed in with `glab auth login` (the bridge does not pass
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `CRA_CONFIG_DIR` | `~/.config/code-review-assistant` | Holds `config.json`, `state.json` and `signing.key`. Directory mode 0700, files 0600. |
+| `CRA_CONFIG_DIR` | `~/.config/code-review-assistant` | Holds `config.json`, `state.json`, `reviews.json` and `signing.key`. Directory mode 0700, files 0600. |
 | `CRA_GLAB_BIN` | `glab` | glab executable. |
 | `CRA_CLAUDE_BIN` | `claude` | claude executable. Child processes get a fixed `PATH` (`/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`), so set an absolute path if `claude` or its `node` lives elsewhere. |
 | `CRA_JOB_TIMEOUT_MS` | `600000` | Wall-clock cap for one review job (at most 660000). |
@@ -49,9 +49,9 @@ UNVERIFIED: that an Artifact reaches this server as `host:cra-bridge` (the mappi
 
 ## Tools
 
-`bridge_status`, `get_config`, `save_config`, `resolve_mrs`, `discover_skills`, `plan_review`, `review_start`, `review_status`, `review_cancel`, `save_draft`, `post_draft`. There is no shell tool and no tool takes a command or arbitrary glab arguments.
+`bridge_status`, `get_config`, `save_config`, `resolve_mrs`, `discover_skills`, `plan_review`, `review_start`, `review_status`, `review_cancel`, `save_draft`, `post_draft`, `mark_notified`. There is no shell tool and no tool takes a command or arbitrary glab arguments.
 
-`bridge_status`, `get_config`, `resolve_mrs`, `discover_skills`, `plan_review` and `review_status` declare `readOnlyHint: true`, so a host can run them without asking for each call (status polling depends on this). `save_config`, `review_start`, `review_cancel`, `save_draft` and `post_draft` declare `readOnlyHint: false` and keep the host's approval.
+`bridge_status`, `get_config`, `resolve_mrs`, `discover_skills`, `plan_review` and `review_status` declare `readOnlyHint: true`, so a host can run them without asking for each call (status polling depends on this). `save_config`, `review_start`, `review_cancel`, `save_draft`, `post_draft` and `mark_notified` declare `readOnlyHint: false` and keep the host's approval.
 
 Failures return `isError` with a JSON `{code, message}`. Messages never contain output from GitLab, glab or claude.
 
@@ -62,6 +62,8 @@ Headless runs use whichever Claude profile the bridge process sees. `bridge_stat
 ## Stored data
 
 `state.json` (`schemaVersion` 2) keeps posted markers keyed `<host>|<mr.id>#<fingerprint>` and the last 20 drafts, including finding text and comments, until newer drafts replace them. Delete the file to clear them. Keys from older versions (`<mr.id>#<fingerprint>` or a bare fingerprint, which would collide across GitLab hosts) are ignored and dropped on the next write; the signed markers already on GitLab still stop a repeat post. If the file cannot be parsed, the bridge renames it to `state.json.corrupt-<timestamp>`, returns `state_corrupt` and starts from an empty state on the next call; it never overwrites a damaged file silently.
+
+`reviews.json` keeps the review history: one entry per GitLab account, host, project id, merge request and reviewed head commit, with the time, whether the Slack follow-up was sent, and the Slack channel id and message timestamp it belongs to. No comment text and no Slack message text. It is written only after every selected comment was posted, and is not touched by updates. Delete the file to forget the history; `uninstall --purge` removes it.
 
 `signing.key` (mode 0600, 64 hex characters; an empty or malformed file is replaced with a fresh key, and permissions are tightened on every read) is a random per-install key. Posted comments end with `<!-- cra:fp=<fingerprint>:<mac> -->` where `mac` is an HMAC-SHA256 of the host, merge request id and fingerprint. Only a marker with a valid `mac` counts as "already posted by this tool"; unsigned or wrong markers in other people's notes are ordinary text. Losing the key means old markers stop matching, so those findings can be posted again (the `state.json` record still blocks them on this machine).
 

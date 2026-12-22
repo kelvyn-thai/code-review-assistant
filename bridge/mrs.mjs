@@ -1,5 +1,6 @@
 import { dedupeMrs, parseMrUrl } from '../src/core/mr-url.js';
 import { parseUnifiedDiff } from '../src/core/diff.js';
+import { slackThread } from '../src/core/follow-up.js';
 import { BridgeError } from './proc.mjs';
 import { mrPath } from './glab.mjs';
 
@@ -32,11 +33,25 @@ export function createMrs({ glab, store }) {
     const diffRefs = j.diff_refs || {};
     const mr = {
       id: parsed.id, url: parsed.url, host: parsed.host, projectPath: parsed.projectPath, iid: parsed.iid,
-      title: String(j.title ?? ''), author: j.author?.username ?? '', assignees: (j.assignees || []).map((a) => a.username),
+      projectId: Number.isInteger(j.project_id) ? j.project_id : null,
+      title: String(j.title ?? ''), author: j.author?.username ?? '', authorName: String(j.author?.name ?? ''), assignees: (j.assignees || []).map((a) => a.username),
       sourceBranch: j.source_branch ?? '', targetBranch: j.target_branch ?? '', state: j.state ?? '',
       draft: Boolean(j.draft ?? j.work_in_progress), headSha: diffRefs.head_sha || j.sha || '',
     };
     return { mr, diffRefs: { base_sha: diffRefs.base_sha, start_sha: diffRefs.start_sha, head_sha: mr.headSha }, description: String(j.description ?? '') };
+  }
+
+  // History is kept per signed-in GitLab account, host, project id and merge request, then per head commit.
+  const reviewKey = (account, mr) => (account && mr.projectId != null ? `${account}|${mr.host}|${mr.projectId}!${mr.iid}` : null);
+
+  function reviewOf(account, mr) {
+    const key = reviewKey(account, mr);
+    const shas = key ? store.getReviews(key) : null;
+    if (!shas) return { status: 'new' };
+    if (!Object.hasOwn(shas, mr.headSha)) return { status: 'updated' };
+    // A hand-edited entry may hold anything; it still counts as reviewed.
+    const { notify, slack } = shas[mr.headSha] ?? {};
+    return { key, status: 'reviewed', notify, ...(slackThread(slack) ? { slack: slackThread(slack) } : {}) };
   }
 
   async function resolve(urls) {
@@ -56,9 +71,11 @@ export function createMrs({ glab, store }) {
       else errors.push({ url: p.url, code: 'wrong_host' });
     }
     const mrs = [];
+    const account = onHost.length ? await glab.currentUser(allowed) : '';
     for (const p of onHost) {
       try {
-        mrs.push((await fetchMr(p)).mr);
+        const { mr } = await fetchMr(p);
+        mrs.push({ ...mr, review: reviewOf(account, mr) });
         known.set(p.id, p);
       } catch (e) {
         errors.push({ url: p.url, code: e.code || 'glab_failed' });
@@ -74,5 +91,5 @@ export function createMrs({ glab, store }) {
     return { text, files: parseUnifiedDiff(text), truncated, maxKb: maxBytes / 1024 };
   }
 
-  return { lookup, fetchMr, fetchDiff, resolve, host };
+  return { lookup, fetchMr, fetchDiff, resolve, host, reviewKey };
 }

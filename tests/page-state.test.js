@@ -207,3 +207,23 @@ test('dead helpers are gone', () => {
   assert.equal('sameHead' in S, false);
   assert.equal('splitUrls' in S, false);
 });
+
+test('the default filter hides what is reviewed at its current commit, and keeps the open row in place', () => {
+  const mrs = [{ id: 'new' }, { id: 'upd', review: { status: 'updated' } }, { id: 'done', review: { status: 'reviewed', notify: 'sent' } }, { id: 'odd', review: { status: 'constructor' } }];
+  const ids = (mode, keep) => S.filterByHistory(mrs, mode, keep).map((m) => m.id);
+  assert.deepEqual(ids('pending'), ['new', 'upd', 'odd']);
+  assert.deepEqual(ids('reviewed'), ['done']);
+  assert.deepEqual(ids('all'), ['new', 'upd', 'done', 'odd']);
+  assert.deepEqual(ids('pending', 'done'), ['new', 'upd', 'done', 'odd']);
+  assert.deepEqual(S.HISTORY_FILTERS, ['pending', 'reviewed', 'all']);
+  assert.deepEqual(['new', 'upd', 'done', 'odd'].map((id) => S.historyOf(mrs.find((m) => m.id === id))), ['new', 'updated', 'reviewed', 'new']);
+});
+
+test('the thread stored with the review wins over one found later, and a malformed one is no thread', () => {
+  const now = { channelId: 'C0123456789', threadTs: '2.2' };
+  const stored = { channelId: 'C0123456780', threadTs: '1.1' };
+  assert.deepEqual(S.threadOf({ slack: { ...now, poster: {} }, review: { slack: stored } }), stored);
+  assert.deepEqual(S.threadOf({ slack: { ...now, poster: {} }, review: { status: 'new' } }), now);
+  assert.equal(S.threadOf({ slack: { channelId: 'x', threadTs: 'y' } }), null);
+  assert.equal(S.ownerName({ author: 'dana.reyes' }), 'dana.reyes');
+});

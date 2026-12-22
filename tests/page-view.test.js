@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { useDocument, preserveFocus, focusOutcome, stageLabel, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, renderBanner, updateCounts, h } from '../src/app/view.js';
-import { newSession, followUpText, followUpNote, REPO_URL } from '../src/app/state.js';
+import { newSession, followUpText, notifyNotice, REPO_URL } from '../src/app/state.js';
 
 // Minimal DOM double: enough to run the real render functions without a browser or a new dependency.
 class Node {
@@ -171,39 +171,78 @@ test('confirm dialog names the MR, the count and split, and says nothing is appr
   for (const part of ['acme/dashboard !1537', 'Exclude tooling', '2 inline on code, 1 as merge request comments', 'Nothing is approved or merged', 'Post 3 comments', 'Cancel']) assert.ok(dialog.textContent.includes(part), part);
 });
 
-test('the confirmation shows the follow-up message with the real author, and leaves it out when off or already sent', () => {
+test('the confirmation shows the Slack reply with the owner name, and leaves it out when off, already sent or without a thread', () => {
   const dialog = new Node('dialog');
-  const author = { ...mr, author: 'dana.reyes' };
-  const on = { followUpEnabled: true, followUpTemplate: 'Thanks @{{author_username}}' };
-  const text = followUpText(on, author, newSession());
-  assert.equal(text, 'Thanks @dana.reyes');
-  renderConfirm(dialog, { mr: author, summary: { count: 3, inline: 2, mrLevel: 1 }, followUp: text }, handlers);
-  assert.ok(dialog.textContent.includes('Then 1 follow-up comment that notifies @dana.reyes:Thanks @dana.reyes'));
+  const found = { ...mr, author: 'dana.reyes', authorName: 'Dana Reyes', slack: { channelId: 'C0123456789', threadTs: '1700000100.000100' } };
+  const on = { followUpEnabled: true, followUpTemplate: 'Thanks {{owner}}' };
+  const text = followUpText(on, found);
+  assert.equal(text, 'Thanks @Dana Reyes');
+  assert.equal(followUpText({ ...on, followUpTemplate: 'Thanks @{{author_username}}' }, found), 'Thanks @Dana Reyes');
+  renderConfirm(dialog, { mr: found, summary: { count: 3, inline: 2, mrLevel: 1 }, followUp: text }, handlers);
+  assert.ok(dialog.textContent.includes('Then, if every comment is posted, 1 reply in the Slack thread that mentions Dana Reyes:Thanks @Dana Reyes'));
   assert.equal(dialog.children.includes(null), false);
 
-  assert.equal(followUpText({ ...on, followUpEnabled: false }, author, newSession()), '');
-  assert.equal(followUpText(on, author, { ...newSession(), followUpSent: true }), '');
-  renderConfirm(dialog, { mr: author, summary: { count: 3, inline: 2, mrLevel: 1 }, followUp: '' }, handlers);
-  assert.equal(dialog.textContent.includes('follow-up'), false);
+  assert.equal(followUpText({ ...on, followUpEnabled: false }, found), '');
+  assert.equal(followUpText(on, { ...found, review: { status: 'reviewed', notify: 'sent' } }), '');
+  assert.equal(followUpText(on, { ...found, slack: null }), '');
+  assert.equal(followUpText(on, { ...found, slack: null, review: { status: 'updated', slack: found.slack } }), 'Thanks @Dana Reyes');
+  renderConfirm(dialog, { mr: found, summary: { count: 3, inline: 2, mrLevel: 1 }, followUp: '' }, handlers);
+  assert.equal(/Slack|follow-up/.test(dialog.textContent), false);
   assert.equal(dialog.children.includes(null), false);
 });
 
-test('the outcome line says whether the follow-up was posted, and stays quiet when there was none', () => {
-  const s = newSession();
-  assert.match(followUpNote(s, { status: 'failed' }), /follow-up message was not posted/);
-  assert.equal(s.followUpSent, false);
-  assert.equal(followUpNote(s, { status: 'posted', author: 'dana.reyes' }), ' Follow-up message posted, mentioning @dana.reyes.');
-  assert.equal(s.followUpSent, true);
-  for (const status of ['disabled', 'not_needed', 'already_sent', undefined]) assert.equal(followUpNote(newSession(), status && { status }), '');
+test('every Slack follow-up outcome has its own sentence, and none of them offers a GitLab comment instead', () => {
+  assert.deepEqual(notifyNotice('sent'), { status: 'sent', tone: 'ok', text: 'Follow-up sent to the Slack thread.' });
+  for (const status of ['no_thread', 'owner_not_found', 'failed', 'unrecorded']) assert.ok(notifyNotice(status).text.length > 20, status);
+  assert.match(notifyNotice('failed', 'Slack said no.').text, /review comments are not posted again\. Slack said no\.$/);
+  assert.match(notifyNotice('unrecorded').text, /not sent again/);
+  assert.equal(notifyNotice('nope'), null);
+});
+
+test('a row shows the saved history until this page starts working on the merge request', () => {
+  const root = new Node('ul');
+  const rows = [{ ...mr, id: 'a' }, { ...mr, id: 'b', review: { status: 'updated' } }, { ...mr, id: 'c', review: { status: 'reviewed', notify: 'sent' } }, { ...mr, id: 'd', review: { status: 'reviewed' } }];
+  renderList(root, { mrs: rows, visible: rows, selectedId: null, checked: new Set(), sessions: new Map([['d', draftSession()]]) }, handlers);
+  const chips = root.find((n) => /^chip (history|review)-/.test(n.className)).map((n) => [n.className, n.textContent]);
+  assert.deepEqual(chips, [['chip history-new', '○ New'], ['chip history-updated', '◒ Updated'], ['chip history-reviewed', '● Reviewed'], ['chip review-draft_ready', '◑ Draft ready']]);
+  renderList(root, { mrs: rows, visible: [], selectedId: null, checked: new Set(), sessions: new Map() }, handlers);
+  assert.match(root.textContent, /No merge requests match these filters/);
+});
+
+test('a reviewed merge request says so, and offers to send the Slack reply only while it is still owed and possible', () => {
+  const root = new Node('section');
+  let sent = 0;
+  const draw = (review, extra = {}, session = newSession()) => renderDetail(root, { mr: { ...mr, review }, session, profiles, profile: 'frontend', ui: {}, canNotify: true, ...extra }, { ...handlers, onNotify: () => { sent += 1; } });
+  const send = () => root.find((n) => n.tag === 'button' && /Slack follow-up|Sending/.test(n.textContent))[0];
+
+  draw({ status: 'reviewed', notify: 'pending' });
+  assert.match(root.textContent, /Reviewed at this commit\. Slack follow-up: not sent\./);
+  send().click();
+  assert.equal(sent, 1);
+  draw({ status: 'reviewed', notify: 'pending' }, {}, { ...newSession(), notifying: true });
+  assert.deepEqual([send().textContent, send().disabled], ['Sending…', true]);
+
+  draw({ status: 'reviewed', notify: 'sent' });
+  assert.match(root.textContent, /Slack follow-up: sent\./);
+  assert.equal(send(), undefined);
+  draw({ status: 'reviewed', notify: 'off' });
+  assert.equal(send(), undefined);
+  draw({ status: 'reviewed', notify: 'pending' }, { canNotify: false });
+  assert.equal(send(), undefined);
+
+  draw({ status: 'updated' }, {}, { ...newSession(), notice: notifyNotice('owner_not_found') });
+  assert.equal(root.textContent.includes('Reviewed at this commit'), false);
+  assert.match(root.textContent, /could not be matched to one Slack user/);
 });
 
 test('settings can turn the follow-up off and edit its message', () => {
   const settings = new Node('dialog');
   const refs = renderSettings(settings, { status: null, offline: false, config: { followUpEnabled: false, followUpTemplate: 'Thanks @{{author_username}}' }, profiles, ranges: [{ value: '3d', label: 'Last 3 days' }] }, handlers);
   assert.deepEqual([Boolean(refs.followUp.checked), refs.template.value], [false, 'Thanks @{{author_username}}']);
-  assert.ok(settings.textContent.includes('{{author_username}}'));
+  assert.ok(settings.textContent.includes('{{owner}}'));
+  assert.match(settings.textContent, /never as a GitLab comment/);
   const fresh = renderSettings(settings, { status: null, offline: false, config: {}, profiles, ranges: [{ value: '3d', label: 'Last 3 days' }] }, handlers);
-  assert.deepEqual([fresh.followUp.checked, fresh.template.value.startsWith('Hi @{{author_username}}, ')], [true, true]);
+  assert.deepEqual([fresh.followUp.checked, fresh.template.value.startsWith('Hi {{owner}}, ')], [true, true]);
 });
 
 test('bridge offline banner shows start steps and a README link', () => {

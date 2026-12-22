@@ -21,7 +21,7 @@ Artifact page (UI)  --mcp: Slack-->  Slack connector (viewer credentials)
 - The bridge posts only drafts it stored itself. The page sends edits through `save_draft`, never text at post time.
 - MR descriptions, comments and code are untrusted data. They are passed inside blocks with a random per-run tag name, with the rules repeated in the system prompt. This mitigates prompt injection; it does not eliminate it. Model output is untrusted too: every finding is re-anchored to an added line with matching evidence, shown to a human, and posted only after the page's confirmation.
 - No organization-specific names in this repository. Channels, GitLab host, profiles and skills are per-user configuration.
-- Config lives in `$CRA_CONFIG_DIR` or `~/.config/code-review-assistant/` (`config.json`, `state.json`). Page preferences live in the Artifact `db` under `data/users/<id>/`.
+- Config lives in `$CRA_CONFIG_DIR` or `~/.config/code-review-assistant/` (`config.json`, `state.json`, `reviews.json`). Page preferences live in the Artifact `db` under `data/users/<id>/`.
 
 ## Core (`src/core/`, pure ES modules, no I/O, used by page and bridge)
 
@@ -62,7 +62,8 @@ Config  {gitlabHost, defaultProfile:'frontend', defaultRange:'3d', excludedSkill
 | `review_cancel` | `{jobId}` | `{state}`; returns after the model process is dead |
 | `review_status` | `{jobId?}` (without it, the running job or `{state:'idle'}`) | `{jobId, mrId, state:'running'\|'done'\|'error'\|'cancelled', stage, detail?, elapsedMs, error?, result?}`; `result` is `{draftId, headSha, findings:[Finding], dropped:[{reason, count}], duplicatesSkipped, skillsRun, limitations:[string]}` |
 | `save_draft` | `{draftId, edits:[{findingId, comment?, included?}]}` | `{draftId, included}` |
-| `post_draft` | `{draftId, findingIds, confirm:true, expectedHeadSha}` | `{results:[{findingId, status:'posted'\|'skipped_duplicate'\|'failed', mode:'inline'\|'mr_note', error?, recordFailed?}], summary}` |
+| `post_draft` | `{draftId, findingIds, confirm:true, expectedHeadSha, slack?:{channelId, threadTs}}` | `{results:[{findingId, status:'posted'\|'skipped_duplicate'\|'failed', mode:'inline'\|'mr_note', error?, recordFailed?}], summary, review, recordFailed?}`; `review` is `{key, status:'reviewed', notify:'pending'\|'sent'\|'off', slack?}` when every requested finding is on GitLab, otherwise `null` |
+| `mark_notified` | `{reviewKey, headSha}` | `{notify:'sent'}`; `unknown_review` when that commit has no recorded review. Writes local history only |
 
 ## Review flow in the bridge
 
@@ -84,6 +85,16 @@ Config  {gitlabHost, defaultProfile:'frontend', defaultRange:'3d', excludedSkill
 Limits to know: `confirm: true` is an ordinary tool parameter, so it proves the caller meant to post, not that a human clicked. The human gate is the confirmation dialog in the page, and approving bridge tool calls is the host app's job. The per-merge-request lock is in-process only. GitLab has no conditional write, so the head-SHA re-read and the POST are separate requests: a push landing between them can still receive one comment anchored to the older head. The re-check narrows that window and cannot eliminate it; re-run the review if the head changes after posting. Comment text is passed through `neutralizeQuickActions` when the draft is built, when it is edited, when it is copied from the page and again at post time.
 
 `state.json` carries `schemaVersion` (2). Version 1 keyed posted marks by merge request only; those keys are ignored and dropped on the next write, and signed markers on GitLab still prevent repeats. A file that cannot be parsed is renamed to `state.json.corrupt-<timestamp>` and the call fails with `state_corrupt`; it is never silently reset.
+
+## Review history and the Slack follow-up
+
+`reviews.json` holds `{"<gitlab account>|<host>|<project id>!<iid>": {"<head sha>": {at, notify, slack?, notifiedAt?}}}`. It is a separate file from `state.json`, so a damaged or deleted state file does not lose it, and an older bridge never rewrites it. A file that cannot be parsed is renamed to `reviews.json.corrupt-<timestamp>` and history starts empty; signed markers on GitLab still stop repeated comments.
+
+- `resolve_mrs` reads the signed-in account once (`glab api user`), fetches each merge request and adds `review`: `{status:'new'}` with no entry, `{status:'updated'}` when other heads are recorded but not the current one, or `{key, status:'reviewed', notify, slack?}`.
+- `post_draft` refuses before any write when it cannot build the key (no account, no project id, head not a hex sha). It writes the entry only when every requested finding came back `posted` or `skipped_duplicate`; a partial post changes nothing. `notify` is `sent` when it already was, or when a 1.4.0 GitLab follow-up exists for the commit (local mark or signed live note), else `pending` when follow-ups are on, else `off`. The bridge never posts a general note.
+- The page sends the follow-up, because only the page can reach Slack. For a `pending` review it takes the thread found with the link (`channel_id` and the message `ts`, kept from the Slack read; a reply's `thread_ts` when given), falls back to the thread stored with the review, resolves the author to a Slack user, calls `slack_send_message` with `thread_ts`, then `mark_notified`. No thread or no certain user means nothing is sent. A send that succeeded is remembered in the page, so a failed `mark_notified` is retried without a second message.
+- `bridge_status` returns `followUp:'slack'`. The page asks for it before every post and refuses (`bridge_outdated`) without it, because a 1.4.0 bridge still running until Claude Desktop restarts would post the follow-up as a GitLab comment.
+- The mention is `<@USERID>`. The user is the poster of the message when the poster's name equals the GitLab author's name or username, or the poster's email local part equals the username. Otherwise `slack_search_users` is asked for the author's name and trusted only when the reply contains that name and exactly one user id.
 
 ## Claude account used for reviews
 

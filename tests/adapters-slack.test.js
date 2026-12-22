@@ -95,7 +95,7 @@ test('Slack is called directly with the known arguments, and a typed channel nam
   assert.equal(res.state, 'ok');
   assert.deepEqual(res.urls, [U1]);
   assert.deepEqual(calls[0], ['slack_list_user_channels', { limit: 200, exclude_archived: true }]);
-  assert.deepEqual(calls[1][1], { channel_id: 'C0123456789', oldest: '100', latest: '200', limit: 100 });
+  assert.deepEqual(calls[1][1], { channel_id: 'C0123456789', oldest: '100', latest: '200', limit: 100, response_format: 'detailed' });
   assert.deepEqual((await client.listChannels('team')).channels.map((c) => c.name), ['team-reviews']);
   assert.deepEqual(calls[2], ['slack_list_user_channels', { limit: 200, exclude_archived: true }]);
 });
@@ -174,4 +174,69 @@ test('reading reports when the page cap was hit and how many messages had no dat
   const once = fake({ read: { messages: [{ ts: '150', text: U1 }] } });
   const done = await once.client.readMrUrls({ channel: 'C0123456789', range: { oldest: 100, latest: 200 } });
   assert.deepEqual([done.truncated, done.undated], [false, 0]);
+});
+
+// SYNTHETIC, in the detailed transcript layout the Daily Report Assistant reads from the same connector.
+const TRANSCRIPT = [
+  '=== Message from Dana Reyes <dana.reyes@example.com> (U0DANA00001) at 2026-12-21 09:00:00 +07 ===',
+  'Message TS: 1700000200.000200',
+  `> please review ${U1}`,
+  '',
+  '=== Message from Sam Okoye (U0SAM000002) at 2026-12-20 09:00:00 +07 ===',
+  'Message TS: 1700000100.000100',
+  `> ${U1} again, and <${U2}|!624>`,
+].join('\n');
+
+test('a detailed transcript is split per message, and each link keeps the channel, thread and poster of its earliest message', async () => {
+  const parsed = parseMessages({ messages: TRANSCRIPT });
+  assert.deepEqual(parsed.messages.map((m) => [m.threadTs, m.poster.id, m.serverFiltered]), [['1700000200.000200', 'U0DANA00001', true], ['1700000100.000100', 'U0SAM000002', true]]);
+  const { client } = fake({ read: { messages: TRANSCRIPT } });
+  const res = await client.readMrUrls({ channel: 'C0123456789', range: { oldest: 100, latest: 200 } });
+  assert.deepEqual(res.urls, [U1, U2]);
+  assert.deepEqual(res.sources.get(U1), { channelId: 'C0123456789', threadTs: '1700000100.000100', poster: { name: 'Sam Okoye', email: '', id: 'U0SAM000002' } });
+  assert.equal(res.sources.get(U2).threadTs, '1700000100.000100');
+  assert.equal(res.rangeApplied, true);
+});
+
+test('object messages keep their thread, a reply keeps its parent thread, and text without timestamps has no thread', () => {
+  const objects = parseMessages({ messages: [{ ts: '150.000001', thread_ts: '140.000001', user: 'U0DANA00001', text: U1 }, { ts: '160.000001', text: U2 }] });
+  const { sources } = mrUrlsFromMessages(objects.messages, {});
+  assert.deepEqual([sources.get(U1).threadTs, sources.get(U2).threadTs], ['140.000001', '160.000001']);
+  assert.equal(mrUrlsFromMessages(parseMessages({ messages: `alice: ${U1}` }).messages, {}).sources.size, 0);
+  // A numeric ts has already lost its trailing zeros, so it cannot name a thread.
+  assert.equal(mrUrlsFromMessages(parseMessages({ messages: [{ ts: 1700000000.0001, text: U1 }] }).messages, {}).sources.size, 0);
+  // One header without a usable timestamp means the layout is not the known one, so nothing is guessed.
+  assert.equal(parseMessages({ messages: `${TRANSCRIPT}\n=== Message from X (U0XXXXXXXX1) at now ===\n> ${U2}` }).messages.length, 1);
+});
+
+const owner = (reply, input) => {
+  const calls = [];
+  const client = slackClient(async (server, tool, args) => { calls.push([server, tool, args]); return typeof reply === 'function' ? reply() : reply; });
+  return client.findOwner(input).then((id) => ({ id, calls }));
+};
+
+test('the owner is the poster when the names match, else exactly one search hit that names the author, else nobody', async () => {
+  const dana = { id: 'U0DANA00001', name: 'Dana Reyes', email: 'dana.reyes@example.com' };
+  assert.deepEqual(await owner(null, { poster: dana, author: 'dreyes', authorName: 'dana reyes' }), { id: 'U0DANA00001', calls: [] });
+  assert.equal((await owner(null, { poster: { ...dana, name: 'D.' }, author: 'dana.reyes', authorName: '' })).id, 'U0DANA00001');
+
+  const searched = await owner({ results: 'Lee Tran (U0LEE000003) lee@example.com' }, { poster: dana, author: 'lee.tran', authorName: 'Lee Tran' });
+  assert.equal(searched.id, 'U0LEE000003');
+  assert.deepEqual(searched.calls, [['Slack', 'slack_search_users', { query: 'Lee Tran' }]]);
+
+  const lee = { poster: null, author: 'lee.tran', authorName: 'Lee Tran' };
+  assert.equal((await owner({ results: 'Lee Tran (U0LEE000003), Lee Tran (U0LEE000004)' }, lee)).id, null);
+  assert.equal((await owner({ results: 'Leigh Trang (U0LEE000003)' }, lee)).id, null);
+  assert.equal((await owner({ results: 'Lee Tran UNDEFINED WORKSPACE' }, lee)).id, null);
+  assert.equal((await owner('No users found.', lee)).id, null);
+  assert.deepEqual(await owner(null, { poster: null, author: '', authorName: '' }), { id: null, calls: [] });
+});
+
+test('the reply goes to the thread with the known arguments, and a non-Slack thread is never sent', async () => {
+  const calls = [];
+  const client = slackClient(async (...args) => { calls.push(args); return { ok: true }; });
+  await client.sendReply({ channelId: 'C0123456789', threadTs: '1700000100.000100', poster: {} }, 'Hi <@U0DANA00001>');
+  assert.deepEqual(calls, [['Slack', 'slack_send_message', { channel_id: 'C0123456789', thread_ts: '1700000100.000100', message: 'Hi <@U0DANA00001>' }]]);
+  assert.throws(() => client.sendReply({ channelId: 'general', threadTs: 'x' }, 'Hi'));
+  assert.equal(calls.length, 1);
 });

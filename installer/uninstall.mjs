@@ -4,14 +4,14 @@ import { assertLossless, backupPathFor, commitConfig, currentEntry, entryState, 
 import { MARKER, installDirState, prune, readRecord } from './install.mjs';
 import { CliError, EXIT, confirm, declined } from './util.mjs';
 
-const PURGE_FILES = ['config.json', 'state.json', 'signing.key'];
+const PURGE_FILES = ['config.json', 'state.json', 'reviews.json', 'signing.key'];
 
 function purgeList(P) {
   let names = [];
   try {
     names = fs.readdirSync(P.configDir);
   } catch {}
-  return names.filter((n) => PURGE_FILES.includes(n) || n.startsWith('state.json.corrupt-')).map((n) => path.join(P.configDir, n));
+  return names.filter((n) => PURGE_FILES.includes(n) || n.startsWith('state.json.corrupt-') || n.startsWith('reviews.json.corrupt-')).map((n) => path.join(P.configDir, n));
 }
 
 const isLink = (file) => {

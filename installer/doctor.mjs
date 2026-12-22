@@ -7,7 +7,7 @@ import { desiredEntry, linkTarget, readRecord } from './install.mjs';
 import { verifyManifest } from './package-files.mjs';
 import { CliError, EXIT, clean, isPlain } from './util.mjs';
 
-export const CONTRACT_TOOLS = ['bridge_status', 'get_config', 'save_config', 'resolve_mrs', 'discover_skills', 'plan_review', 'review_start', 'review_status', 'review_cancel', 'save_draft', 'post_draft'];
+export const CONTRACT_TOOLS = ['bridge_status', 'get_config', 'save_config', 'resolve_mrs', 'discover_skills', 'plan_review', 'review_start', 'review_status', 'review_cancel', 'save_draft', 'post_draft', 'mark_notified'];
 
 export function handshake({ command, args, env, timeoutMs = 30_000 }) {
   return new Promise((resolve, reject) => {

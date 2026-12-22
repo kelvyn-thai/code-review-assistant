@@ -409,7 +409,7 @@ test('artifact-prompt is paste-ready: private, the declared capabilities, no con
   assert.match(r.out, /display name of the Slack connector in MY account/);
   const declared = JSON.parse(/(\{\n {2}"db"[\s\S]*?\n\})\n\n {3}- The "server"/.exec(r.out)[1]);
   assert.deepEqual(declared, JSON.parse(pkg.files.get('capabilities.json')));
-  assert.equal(declared.mcp.servers.some((s) => s.server === 'host:cra-bridge' && s.tools.length === 11), true);
+  assert.equal(declared.mcp.servers.some((s) => s.server === 'host:cra-bridge' && s.tools.length === 12), true);
   assert.match(readFileSync(sb.current('artifact/ARTIFACT-SETUP.md'), 'utf8'), /Click Allow on the connector consent prompt \| you/);
 });
 
