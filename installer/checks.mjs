@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { clean, findExecutable, runBin } from './util.mjs';
 
 export const MIN_NODE = 20;
@@ -20,7 +21,7 @@ export function clientConfigPath(platform, home) {
 }
 
 export function skillSummary(home, env) {
-  const roots = [path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'skills'), path.join(home, '.agents', 'skills'), path.join(home, '.codex', 'skills')];
+  const roots = [path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'skills'), path.join(home, '.agents', 'skills'), path.join(home, '.codex', 'skills'), fileURLToPath(new URL('../skills', import.meta.url))];
   const names = new Set();
   for (const root of roots) {
     let dirs = [];

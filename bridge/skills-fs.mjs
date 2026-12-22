@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const HUMANIZE = ['humanizer', 'caveman'];
 export const SKILL_NAME = /^[a-z0-9][a-z0-9-]*$/;
@@ -14,7 +15,7 @@ function frontmatter(file) {
 // Skills are copied into each run, so any folder the user keeps skills in can supply them. The first folder wins on a name clash.
 function skillRoots() {
   const home = process.env.HOME || homedir();
-  return [path.join(process.env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'skills'), path.join(home, '.agents', 'skills'), path.join(home, '.codex', 'skills')];
+  return [path.join(process.env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'skills'), path.join(home, '.agents', 'skills'), path.join(home, '.codex', 'skills'), fileURLToPath(new URL('../skills', import.meta.url))];
 }
 
 function* scan() {

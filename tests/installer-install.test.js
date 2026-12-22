@@ -201,7 +201,7 @@ test('the account check shows only organization and method, with the reminder', 
   assert.match(r.out, /organization "Synthetic Org", sign-in method claude\.ai/);
   assert.match(r.out, /Use the account your organization authorizes/);
   assert.match(r.out, /hosts: gitlab\.example\.com/);
-  assert.match(r.out, /6 review-codes-\* skills, humanizer found, caveman found/);
+  assert.match(r.out, /7 review-codes-\* skills, humanizer found, caveman found/);
 });
 
 test('no credential, token or email reaches any output, record or config file', async () => {

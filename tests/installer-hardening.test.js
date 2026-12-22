@@ -293,6 +293,7 @@ const tinyApp = () => {
   const app = mkdtempSync(path.join(tmpdir(), 'cra-pack-'));
   put(path.join(app, 'bridge', 'server.mjs'), 'export {};\n');
   put(path.join(app, 'installer', 'cra.mjs'), 'export {};\n');
+  put(path.join(app, 'skills', 'review-codes-x', 'SKILL.md'), 'x');
   put(path.join(app, 'dist', 'index.html'), '<html></html>');
   put(path.join(app, 'package.json'), '{}');
   put(path.join(app, 'release', 'capabilities.json'), '{}');

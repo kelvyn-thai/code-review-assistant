@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.2.0]
+
+- Three review skills now ship with the app in `skills/` (code frontend engineering, security, unnecessary effects), so reviews work without installing any. Your own skill of the same name wins.
+- The install prompt now also opens the page at the end.
+- Fixed: the page reported that the Slack connector did not expose the expected arguments and never asked for consent. It now calls the connector directly. Channel search lists at most 20 channels (a channel ID always works) and reading stops after 500 messages.
+
 ## [1.1.0]
 
 One-step onboarding.

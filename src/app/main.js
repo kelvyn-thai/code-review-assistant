@@ -4,7 +4,7 @@ import { PROFILES } from '../core/skills.js';
 import { connectorCaller } from '../adapters/connector.js';
 import { stateStore } from '../adapters/storage.js';
 import { bridgeClient, isBridgeOffline, pollReview } from '../adapters/bridge.js';
-import { slackClient, ARGS_UNKNOWN, UNVERIFIED } from '../adapters/slack.js';
+import { slackClient, UNVERIFIED } from '../adapters/slack.js';
 import { RANGE_PRESETS, UNASSIGNED, newSession, assigneesOf, filterByAssignee, mergeMrs, initialSelection, postableIds, postSummary, editsFor, applyPostResults, describeError, describePostError, describeSave, hasUnpostedWork, commentProblems, commentsText, normalizePrefs, parseExcluded, mrLabel, ignoredLinksNote } from './state.js';
 import { renderBanner, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, updateCounts, openDialog, closeDialog, preserveFocus, focusOutcome, stageLabel, h } from './view.js';
 
@@ -14,7 +14,6 @@ const CHANNEL_NOTICE = {
   needs_reauth: 'Reconnect Slack in claude.ai Settings → Connectors, or paste merge request links below.',
   server_not_connected: 'Slack is not connected. Add it in claude.ai Settings → Connectors, or paste merge request links below.',
   not_in_manifest: 'Slack access was not allowed for this page. Paste merge request links below instead.',
-  [ARGS_UNKNOWN]: 'This Slack connector does not expose the arguments this page expects. Paste merge request links below instead.',
   [UNVERIFIED]: 'Slack returned data in a shape this page does not recognise yet (unverified). Paste merge request links below instead.',
 };
 
@@ -439,7 +438,7 @@ async function start() {
   }
   const call = connectorCaller(mcp);
   bridge = bridgeClient(call);
-  slack = slackClient(call, mcp);
+  slack = slackClient(call);
   if (db && user) {
     store = stateStore({ db, userId: await user.id() });
     app.prefs = normalizePrefs(await store.load().catch(() => null));

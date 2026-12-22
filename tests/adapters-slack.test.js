@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseChannels, parseMessages, mrUrlsFromMessages, slackClient, pickArg, ARGS_UNKNOWN, UNVERIFIED } from '../src/adapters/slack.js';
+import { parseChannels, parseMessages, mrUrlsFromMessages, slackClient, UNVERIFIED } from '../src/adapters/slack.js';
 import { resolveRange } from '../src/core/date-range.js';
 
 // Every payload below is SYNTHETIC. Real Slack connector payload shapes are UNVERIFIED.
@@ -55,32 +55,25 @@ test('MR links are extracted from message text and restricted by the date range'
   assert.equal(mrUrlsFromMessages([{ ts: null, text: U1 }], {}).urls.length, 1);
 });
 
-const schemas = {
-  slack_search_channels: { properties: { query: {}, limit: {} }, required: ['query'] },
-  slack_read_channel: { properties: { channel_id: {}, oldest: {}, latest: {}, limit: {}, cursor: {} }, required: ['channel_id'] },
-};
-const fake = ({ read, search = { channels: [{ id: 'C0123456789', name: 'team-reviews' }] }, described = schemas } = {}) => {
+const fake = ({ read, search = { channels: [{ id: 'C0123456789', name: 'team-reviews' }] } } = {}) => {
   const calls = [];
   const call = async (server, tool, input) => {
     calls.push([tool, input]);
     return tool === 'slack_search_channels' ? search : typeof read === 'function' ? read(input) : read;
   };
-  return { calls, client: slackClient(call, { describeTool: async (s, t) => { if (!described[t]) throw new Error('none'); return { inputSchema: described[t] }; } }) };
+  return { calls, client: slackClient(call) };
 };
 
-test('argument names come from describeTool, and a typed channel name resolves to its id', async () => {
+test('Slack is called directly with the known arguments, and a typed channel name resolves to its id', async () => {
   const { calls, client } = fake({ read: { messages: [{ ts: '150', text: U1 }] } });
   const channels = (await client.listChannels()).channels;
   const res = await client.readMrUrls({ channel: '#team-reviews', channels, range: { oldest: 100, latest: 200 } });
   assert.equal(res.state, 'ok');
   assert.deepEqual(res.urls, [U1]);
-  assert.deepEqual(calls[1][1], { channel_id: 'C0123456789', oldest: '100', latest: '200', limit: 200 });
-});
-
-test('a tool that names its argument "channel" gets the typed value', async () => {
-  const { calls, client } = fake({ read: { messages: [] }, described: { slack_read_channel: { properties: { channel: {}, oldest: {} } } } });
-  await client.readMrUrls({ channel: '#team-reviews', range: { oldest: 1, latest: 2 } });
-  assert.deepEqual(calls[0][1], { channel: 'team-reviews', oldest: '1' });
+  assert.deepEqual(calls[0], ['slack_search_channels', { limit: 20 }]);
+  assert.deepEqual(calls[1][1], { channel_id: 'C0123456789', oldest: '100', latest: '200', limit: 100 });
+  await client.listChannels('team');
+  assert.deepEqual(calls[2][1], { keywords: ['team'], limit: 20 });
 });
 
 test('pages are followed by cursor and capped', async () => {
@@ -90,15 +83,6 @@ test('pages are followed by cursor and capped', async () => {
   assert.equal(calls.length, 3);
   assert.deepEqual(calls[1][1].cursor, 'c1');
   assert.equal(res.urls.length, 2);
-});
-
-test('missing schema or unknown required args produce args_unknown, not a guessed call', async () => {
-  const none = fake({ read: {}, described: {} });
-  assert.equal((await none.client.readMrUrls({ channel: 'C0123456789', range: {} })).state, ARGS_UNKNOWN);
-  assert.equal((await none.client.listChannels()).state, ARGS_UNKNOWN);
-  assert.equal(none.calls.length, 0);
-  const odd = fake({ described: { slack_search_channels: { properties: { team: {} }, required: ['team'] } } });
-  assert.equal((await odd.client.listChannels()).state, ARGS_UNKNOWN);
 });
 
 test('an unrecognised read payload yields an explicit unverified state', async () => {
@@ -119,11 +103,6 @@ test('a typed name that matches no known channel is reported, not sent', async (
   const { calls, client } = fake({ read: {} });
   assert.equal((await client.readMrUrls({ channel: 'nope', channels: [], range: {} })).state, 'channel_unresolved');
   assert.equal(calls.length, 0);
-});
-
-test('pickArg prefers earlier candidates', () => {
-  assert.equal(pickArg({ properties: { channel: {}, channel_id: {} } }, ['channel_id', 'channel']), 'channel_id');
-  assert.equal(pickArg(null, ['x']), null);
 });
 
 test('reading reports when the page cap was hit and how many messages had no date', async () => {

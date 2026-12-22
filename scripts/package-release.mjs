@@ -142,7 +142,7 @@ const sortByName = (files) => files.sort((a, b) => (a.name < b.name ? -1 : a.nam
 export function collectPackageFiles({ dist, metadata, appRoot = root }) {
   const rel = (base, file) => relative(base, file).split('\\').join('/');
   const files = walk(dist).map((file) => ({ name: rel(dist, file), data: readFileSync(file) }));
-  for (const base of ['bridge', 'installer']) for (const name of sourceFiles(appRoot, base)) if (!/(^|\/)\./.test(name)) files.push({ name, data: readFileSync(join(appRoot, name)) });
+  for (const base of ['bridge', 'installer', 'skills']) for (const name of sourceFiles(appRoot, base)) if (!/(^|\/)\./.test(name)) files.push({ name, data: readFileSync(join(appRoot, name)) });
   files.push(
     { name: 'package.json', data: readFileSync(join(appRoot, 'package.json')) },
     { name: 'capabilities.json', data: readFileSync(join(appRoot, 'release/capabilities.json')) },

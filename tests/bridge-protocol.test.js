@@ -119,7 +119,7 @@ describe('bridge MCP protocol', () => {
     await server.stop();
     server = await startServer(env);
     const d = await server.ok('discover_skills');
-    assert.deepEqual(d.review.map((s) => s.name), ['review-codes-agents-only', 'review-codes-avoid-conflicting-tailwind-classes', 'review-codes-code-quality', 'review-codes-codex-only', 'review-codes-frontend-engineering', 'review-codes-react-hook-single-responsibility', 'review-codes-you-might-not-need-an-effect']);
+    assert.deepEqual(d.review.map((s) => s.name), ['review-codes-agents-only', 'review-codes-avoid-conflicting-tailwind-classes', 'review-codes-code-quality', 'review-codes-codex-only', 'review-codes-frontend-engineering', 'review-codes-react-hook-single-responsibility', 'review-codes-security', 'review-codes-you-might-not-need-an-effect']);
     assert.equal(d.review.find((s) => s.name === 'review-codes-code-quality').description, 'Synthetic review-codes-code-quality');
     assert.deepEqual(d.humanize, [{ name: 'humanizer' }, { name: 'caveman' }]);
     assert.deepEqual(d.missing, []);
@@ -138,7 +138,7 @@ describe('bridge MCP protocol', () => {
     await server.stop();
     server = await startServer(env, { CLAUDE_CONFIG_DIR: path.join(env.root, 'profile') });
     const d = await server.ok('discover_skills');
-    assert.deepEqual(d.review.map((x) => x.name), ['review-codes-agents-only', 'review-codes-code-quality', 'review-codes-codex-only', 'review-codes-custom-only']);
+    assert.deepEqual(d.review.map((x) => x.name), ['review-codes-agents-only', 'review-codes-code-quality', 'review-codes-codex-only', 'review-codes-custom-only', 'review-codes-frontend-engineering', 'review-codes-security', 'review-codes-you-might-not-need-an-effect']);
     assert.deepEqual(d.missing, ['humanizer']);
   });
 });
