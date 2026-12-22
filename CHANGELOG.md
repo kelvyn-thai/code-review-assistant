@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.1]
+
+- When Claude's usage limit stops a review, the page says so and shows when the limit resets, instead of "Skill failed to run" for each skill. Findings from skills that already ran are kept.
+- Other skill failures show an error code.
+- The page tells you to restart Claude Desktop when it is still running an older bridge than the page, which is why Cancel review did nothing right after an update.
+
 ## [1.3.0]
 
 - Date range has a Yesterday choice.
