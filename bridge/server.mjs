@@ -18,4 +18,7 @@ const mrs = createMrs({ glab, store });
 const review = createReviewRunner({ store, glab, claude, mrs, discover: discoverSkills });
 const publisher = createPublisher({ store, glab, mrs });
 
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(sig, () => { review.stop(); process.exit(0); });
+process.stdin.once('end', () => review.stop());
+
 serve(createTools({ version: VERSION, store, glab, claude, mrs, review, publisher, discover: discoverSkills }), { name: 'cra-bridge', version: VERSION });

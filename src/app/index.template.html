@@ -84,7 +84,7 @@ select{text-overflow:ellipsis}
 .skills,.suggestions{margin:8px 0}
 summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center}
 .plain{margin:4px 0;padding-left:18px}
-.progress{display:flex;align-items:center;gap:8px;margin:8px 0}
+.progress{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}
 .spinner{width:14px;height:14px;border:2px solid #b9c0cc;border-top-color:var(--accent);border-radius:50%;animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spinner{animation:none}}
@@ -138,7 +138,7 @@ footer{padding:0 16px 16px;text-align:center;font-size:12px;color:var(--muted)}
     <div class="filters">
       <div class="field"><label for="channel">Slack channel</label><select id="channel"><option value="">Choose a channel…</option></select></div>
       <div class="field"><label for="channel-typed">Or type a channel</label><input id="channel-typed" type="text" placeholder="#team-reviews" autocomplete="off"></div>
-      <div class="field"><label for="range">Date range</label><select id="range"><option value="today">Today</option><option value="3d">Last 3 days</option><option value="7d">Last 7 days</option><option value="custom">Custom</option></select></div>
+      <div class="field"><label for="range">Date range</label><select id="range"><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="3d">Last 3 days</option><option value="7d">Last 7 days</option><option value="custom">Custom</option></select></div>
       <div class="field" data-custom hidden><label for="from">From</label><input id="from" type="date"></div>
       <div class="field" data-custom hidden><label for="to">To</label><input id="to" type="date"></div>
       <div class="field"><label for="assignee">Assignee</label><select id="assignee"><option value="all">All</option></select></div>

@@ -39,7 +39,9 @@ export function connectorCaller(mcp) {
       result = await mcp.callTool(server, tool, input); // capability-check: manual connector-passthrough
     } catch (e) {
       if (e instanceof ToolError) throw e;
-      throw new ToolError(typeof e?.code === 'string' ? e.code : 'upstream_error', e?.message, { server, tool, retryable: e?.retryable === true });
+      const body = parseLoose(e?.message);
+      const own = typeof body?.code === 'string' && typeof body?.message === 'string';
+      throw new ToolError(own ? body.code : typeof e?.code === 'string' ? e.code : 'upstream_error', own ? body.message : e?.message, { server, tool, retryable: e?.retryable === true });
     }
     if (result?.isError) throw errorFromResult(result, server, tool);
     return payloadOf(result);

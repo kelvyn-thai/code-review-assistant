@@ -40,10 +40,14 @@ Mark each as PASS, FAIL or NOT RUN. Record the Claude app version and the date.
 | 20 | Change the GitLab host in Settings and save | The merge request list, drafts and plans are cleared with a message |
 | 21 | Check two merge requests where one is docs-only, then Review checked | The docs-only one is listed as skipped and the other is still reviewed |
 | 22 | On a real machine: `node installer/cra.mjs doctor` from the extracted release, then `install --dry-run`, then `install` | Prerequisites listed with PASS/WARN/FAIL; the plan names the exact config entry and backup; only `cra-bridge` is added; other servers in the Desktop config are unchanged |
-| 23 | Restart Claude Desktop, then `node ~/.local/share/code-review-assistant/current/installer/cra.mjs doctor` | Handshake PASS with 10 tools; installed files match the manifest; Artifact and Slack consent shown as "cannot be checked from here" |
+| 23 | Restart Claude Desktop, then `node ~/.local/share/code-review-assistant/current/installer/cra.mjs doctor` | Handshake PASS with 11 tools; installed files match the manifest; Artifact and Slack consent shown as "cannot be checked from here" |
 | 24 | Publish the page with `artifact-prompt`, click Allow, open Settings | Bridge shows connected. Record whether the Artifact reached the bridge as `host:cra-bridge` (UNVERIFIED until this passes) |
 | 25 | `update --check`, then `update` against a real release | Asks before contacting GitHub; shows file names and sizes; verifies the checksum; keeps the previous version. `update --rollback` returns to it |
 | 26 | `uninstall`, then `doctor` | Only the `cra-bridge` entry is removed; backup exists; review config and state remain; `doctor` says not installed |
+| 27 | Pick Yesterday, then Find MRs; tick two rows | Only links posted yesterday are listed; the header reads total, shown and selected |
+| 28 | Run a review and watch it | Stage, current skill and a counting clock; no approval dialog while it polls |
+| 29 | Press Cancel review mid-run, allow it, then `ps axo pid,command \| grep "[c]laude -p"` | "Cancelled. Nothing was posted."; no model process and no `cra-job-*` folder left |
+| 30 | Review an MR that two skills flag for one problem | One comment, short; merged detail shown only in the app; GitLab gets the comment alone |
 
 ## Report
 

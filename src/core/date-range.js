@@ -23,10 +23,14 @@ export function resolveRange(preset, now, custom) {
     to.setDate(to.getDate() + 1);
     return { oldest: seconds(from), latest: seconds(to) - 1 };
   }
-  const days = PRESET_DAYS[preset];
+  const days = preset === 'yesterday' ? 2 : PRESET_DAYS[preset];
   if (!days) throw new Error(`Unknown range preset: ${preset}`);
   const current = new Date(now);
   if (Number.isNaN(current.getTime())) throw new Error('now must be a Date or a timestamp');
   const start = new Date(current.getFullYear(), current.getMonth(), current.getDate() - (days - 1));
+  if (preset === 'yesterday') {
+    const today = new Date(current.getFullYear(), current.getMonth(), current.getDate());
+    return { oldest: seconds(start), latest: seconds(today) - 1 };
+  }
   return { oldest: seconds(start), latest: Math.floor(seconds(current)) };
 }

@@ -14,6 +14,8 @@ test('demo stub mirrors the observed runtime shapes for listTools and describeTo
   const mcp = await load().claude.use('mcp');
   const { servers } = await mcp.listTools();
   assert.deepEqual(Object.keys(servers[0]).sort(), ['authStatus', 'server', 'tools']);
+  const writes = servers[1].tools.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name).sort();
+  assert.equal(writes.join(), 'post_draft,review_cancel,review_start,save_config,save_draft');
   const d = await mcp.describeTool('Slack', 'slack_read_channel');
   assert.deepEqual(Object.keys(d).sort(), ['annotations', 'description', 'inputSchema', 'name']);
 });
@@ -46,7 +48,7 @@ test('head-changed scenario fails the first post only; partial-failure fails one
 
 test('demo stub uses the real bridge stage names and error codes, and offers a restorable comment', async () => {
   const mcp = await load().claude.use('mcp');
-  const status = async () => parse(await mcp.callTool('host:cra-bridge', 'review_status', {}));
+  const status = async () => parse(await mcp.callTool('host:cra-bridge', 'review_status', { jobId: 'job-1' }));
   assert.equal((await status()).stage, 'diff');
   assert.equal((await status()).stage, 'review');
   const done = await status();
@@ -54,7 +56,7 @@ test('demo stub uses the real bridge stage names and error codes, and offers a r
   const restorable = done.result.findings.filter((f) => f.originalComment && f.originalComment !== f.comment);
   assert.equal(restorable.length, 1);
   const failing = await load('#review-error').claude.use('mcp');
-  const err = parse(await failing.callTool('host:cra-bridge', 'review_status', {}));
+  const err = parse(await failing.callTool('host:cra-bridge', 'review_status', { jobId: 'job-1' }));
   assert.deepEqual([err.stage, err.error.code], ['review', 'claude_failed']);
   const partial = await load('#partial-failure').claude.use('mcp');
   const res = parse(await partial.callTool('host:cra-bridge', 'post_draft', { findingIds: ['f1', 'f2'] }));

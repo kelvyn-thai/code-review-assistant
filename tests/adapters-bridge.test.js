@@ -50,7 +50,18 @@ test('pollReview reports stages, then returns the result', async () => {
   const result = await pollReview({ reviewStatus: async () => seq.shift() }, 'j', { onStage: (s) => stages.push(s), ...clock });
   assert.deepEqual(result, { draftId: 'd' });
   assert.deepEqual(stages, ['diff', 'review']);
-  assert.equal(clock.now(), 4000);
+  assert.equal(clock.now(), 10_000);
+});
+
+test('pollReview waits and retries when the host rate limits, then gives up', async () => {
+  let calls = 0;
+  const limited = () => { throw new ToolError('rate_limited', 'slow down'); };
+  const clock = fakeClock();
+  assert.equal(await pollReview({ reviewStatus: async () => (++calls < 3 ? limited() : { state: 'done', result: 'ok' }) }, 'j', clock), 'ok');
+  assert.equal(clock.now(), 30_000);
+  calls = 0;
+  await assert.rejects(pollReview({ reviewStatus: async () => (calls++, limited()) }, 'j', fakeClock()), (e) => e.code === 'rate_limited');
+  assert.equal(calls, 4);
 });
 
 test('pollReview turns an error state into a typed error', async () => {
@@ -61,7 +72,7 @@ test('pollReview gives up after 12 minutes of running', async () => {
   let n = 0;
   const clock = fakeClock();
   await assert.rejects(pollReview({ reviewStatus: async () => (n += 1, { state: 'running', stage: 's' }) }, 'j', clock), (e) => e.code === 'review_timeout');
-  assert.equal(n, 12 * 60 / 2 + 1);
+  assert.equal(n, 12 * 60 / 5 + 1);
 });
 
 test('pollReview rejects an unknown state instead of looping forever', async () => {

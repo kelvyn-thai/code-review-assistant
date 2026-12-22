@@ -15,6 +15,7 @@
   };
   let headSha = 'a1b2c3d';
   let polls = 0;
+  let cancelled = false;
   let postCalls = 0;
   let config = { gitlabHost: HOST, defaultProfile: 'frontend', defaultRange: '3d', excludedSkills: [], extraSkills: [], maxDiffKb: 200, reviewBudgetUsd: 1 };
 
@@ -63,13 +64,16 @@
     },
     discover_skills: () => ok({ review: [{ name: 'review-codes-code-quality', description: 'Quality review' }, { name: 'review-codes-security', description: 'Security review' }], humanize: [{ name: 'humanizer' }], missing: [] }),
     plan_review: ({ mrId }) => scenario === 'docs-only' && mrId === 'acme/dashboard!1537' ? ok({ mr: {}, files: [{ path: 'README.md', added: 2, deleted: 0, status: 'modified' }], selected: [], skipped: [{ skill: 'all review skills', reason: 'no source files changed' }] }) : ok({ mr: {}, files: [{ path: 'src/config.ts', added: 3, deleted: 1, status: 'modified' }], selected: [{ skill: 'review-codes-code-quality', reason: 'Always included' }, { skill: 'review-codes-frontend-engineering', reason: 'TypeScript and React files changed' }], skipped: [{ skill: 'review-codes-security', reason: 'No auth or input handling changes' }] }),
-    review_start: () => { polls = 0; return ok({ jobId: 'job-1' }); },
-    review_status: () => {
+    review_start: () => { polls = 0; cancelled = false; return ok({ jobId: 'job-1' }); },
+    review_status: ({ jobId } = {}) => {
+      if (!jobId) return ok({ state: 'idle' });
+      if (cancelled) return ok({ state: 'cancelled' });
       polls += 1;
       if (scenario === 'review-error') return ok({ state: 'error', stage: 'review', error: { code: 'claude_failed', message: 'The review model run failed' } });
       if (polls < 3) return ok({ state: 'running', stage: ['diff', 'review', 'humanize'][polls - 1] });
       return ok({ state: 'done', stage: 'done', result: { draftId: 'draft-1', headSha, findings: findings(), dropped: [{ reason: 'unrelated to the diff', count: 1 }], duplicatesSkipped: 1, skillsRun: ['review-codes-code-quality'], limitations: [] } });
     },
+    review_cancel: () => { cancelled = true; return ok({ state: 'cancelled' }); },
     save_draft: ({ draftId, edits }) => ok({ draftId, included: edits.filter((e) => e.included).length }),
     post_draft: ({ findingIds }) => {
       postCalls += 1;
@@ -88,6 +92,7 @@
     slack_read_channel: () => (scenario === 'slack-unverified' ? ok({ weird: 42 }) : ok(slackMessages())),
   };
   const servers = { 'host:cra-bridge': bridge, Slack: slack };
+  const BRIDGE_WRITES = ['save_config', 'review_start', 'review_cancel', 'save_draft', 'post_draft'];
   const schemas = {
     slack_list_user_channels: { type: 'object', properties: { limit: { type: 'number' }, exclude_archived: { type: 'boolean' }, cursor: { type: 'string' } }, required: [] },
     slack_read_channel: { type: 'object', properties: { channel_id: { type: 'string' }, oldest: { type: 'string' }, latest: { type: 'string' }, limit: { type: 'number' }, cursor: { type: 'string' } }, required: ['channel_id'] },
@@ -95,7 +100,7 @@
 
   window.__calls = [];
   const mcp = {
-    listTools: async () => ({ servers: [...(scenario === 'slack-missing' ? [] : [{ server: 'Slack', authStatus: 'connected', tools: Object.keys(slack).map((name) => ({ name })) }]), ...(scenario === 'offline' ? [] : [{ server: 'host:cra-bridge', authStatus: 'connected', tools: Object.keys(bridge).map((name) => ({ name })) }])] }),
+    listTools: async () => ({ servers: [...(scenario === 'slack-missing' ? [] : [{ server: 'Slack', authStatus: 'connected', tools: Object.keys(slack).map((name) => ({ name })) }]), ...(scenario === 'offline' ? [] : [{ server: 'host:cra-bridge', authStatus: 'connected', tools: Object.keys(bridge).map((name) => ({ name, annotations: { readOnlyHint: !BRIDGE_WRITES.includes(name) } })) }])] }),
     describeTool: async (server, name) => {
       if (!schemas[name]) throw Object.assign(new Error('no schema'), { code: 'bad_request' });
       return { name, description: 'Synthetic demo tool.', annotations: { readOnlyHint: true, destructiveHint: false }, inputSchema: schemas[name] };

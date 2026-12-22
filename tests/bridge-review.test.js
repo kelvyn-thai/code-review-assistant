@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { createClaude } from '../bridge/claude.mjs';
 import { fingerprint, fingerprintMarker } from '../src/core/findings.js';
-import { humanizePrompt, jobCapMs, reviewPrompt } from '../bridge/review.mjs';
+import { consolidatePrompt, jobCapMs, reviewPrompt } from '../bridge/review.mjs';
 import { CART_CONTENT, CART_PATH, defaultRoutes, gitlabMr, HOOK_PATH, makeEnv, markerMac, MR_API, REVIEW_SKILLS, skillFile, startServer, waitForJob } from './fixtures/bridge/harness.mjs';
 
 const EFFECT = 'review-codes-you-might-not-need-an-effect';
@@ -271,6 +271,51 @@ describe('review job', () => {
     assert.match(a.prompt, /relative to the repository directory/i);
   });
 
+  it('merges findings about one problem, keeps their detail and takes a severity one of them gave', async () => {
+    env.setClaude(script({ humanize: 'merge', tailwind: [finding({ severity: 'Minor', issue: 'Effect recomputes `total`.' })] }));
+    const { result } = await review();
+    assert.equal(result.findings.length, 1);
+    const [f] = result.findings;
+    assert.equal(f.severity, 'Minor');
+    assert.equal(f.related.length, 1);
+    assert.match(f.comment, /^Note: /);
+  });
+
+  it('does not merge a finding into a suggestion', async () => {
+    env.setClaude(script({ humanize: 'merge', tailwind: [finding({ severity: 'Suggestion', issue: 'Effect recomputes `total`.' })] }));
+    const { result } = await review();
+    assert.equal(result.findings[0].severity, 'Major');
+  });
+
+  it('keeps a finding from a run that skipped its skill apart from the others', async () => {
+    env.setClaude(script({ humanize: 'merge', tailwind: [finding({ severity: 'Minor', issue: 'Effect recomputes `total`.' })] })
+      .map((r) => (r.when.includes(EFFECT) ? { ...r, skills: [] } : r)));
+    const { result } = await review();
+    assert.equal(result.findings.length, 2);
+    assert.equal(result.findings.find((f) => f.skill === 'unattributed').included, false);
+  });
+
+  it('rejects a rewrite that names an identifier no finding mentioned', async () => {
+    env.setClaude(script({ humanize: 'invent' }));
+    const { result } = await review();
+    assert.doesNotMatch(result.findings[0].comment, /madeUp/);
+  });
+
+  it('reports the running review and cancels it, leaving no job folder', async () => {
+    env.setClaude(script().map((r) => ({ ...r, delayMs: 30_000 })));
+    assert.equal((await server.call('review_status', {})).data.state, 'idle');
+    const { jobId } = (await server.call('review_start', { mrId: 'acme/web!7' })).data;
+    const running = (await server.call('review_status', {})).data;
+    assert.deepEqual([running.jobId, running.mrId, running.state], [jobId, 'acme/web!7', 'running']);
+    assert.ok(running.elapsedMs >= 0);
+    const started = Date.now();
+    assert.equal((await server.call('review_cancel', { jobId })).data.state, 'cancelled');
+    assert.ok(Date.now() - started < 10_000);
+    assert.equal((await server.call('review_status', { jobId })).data.state, 'cancelled');
+    assert.equal((await server.call('review_status', {})).data.state, 'idle');
+    assert.deepEqual(draftIds(), []);
+  });
+
   it('keeps the original text when humanizing drops identifiers', async () => {
     env.setClaude(script({ humanize: 'strip' }));
     const { result } = await review();
@@ -282,7 +327,7 @@ describe('review job', () => {
   it('notes missing humanize skills and a failed humanize run as limitations', async () => {
     env.setClaude(script().slice(0, -1));
     const { result } = await review();
-    assert.match(result.limitations.join(' '), /Humanizing failed/);
+    assert.match(result.limitations.join(' '), /Consolidation failed/);
     assert.equal(result.findings.length, 1);
   });
 
@@ -387,7 +432,7 @@ describe('review job', () => {
     assert.doesNotMatch(f.originalComment, /^Note: /);
     assert.match(f.originalComment, /`useEffect`/);
     assert.ok(result.limitations.some((l) => /caveman/.test(l) && /not installed/.test(l)));
-    const h = env.claudeLog().find((l) => l.prompt.includes('Rewrite each review comment'));
+    const h = env.claudeLog().find((l) => l.prompt.includes('Merge the findings'));
     assert.match(h.prompt, /Invoke the Skill tool for "humanizer"\./);
     assert.equal(h.prompt.includes('"caveman"'), false);
   });
@@ -459,6 +504,16 @@ describe('review job', () => {
     await waitForJob(server, third.jobId);
   });
 
+  it('returns the job id before the review model has finished', async () => {
+    env.setClaude(script().map((r) => ({ ...r, delayMs: 1500 })));
+    const t0 = Date.now();
+    const { jobId } = await server.ok('review_start', { mrId: 'acme/web!7' });
+    const elapsed = Date.now() - t0;
+    assert.equal((await server.ok('review_status', { jobId })).state, 'running');
+    assert.ok(elapsed < 1500, `review_start took ${elapsed} ms`);
+    assert.equal((await waitForJob(server, jobId)).state, 'done');
+  });
+
   it('stops at the wall-clock cap', async () => {
     await server.stop();
     env.setClaude(script().map((r) => ({ ...r, delayMs: 400 })));
@@ -505,8 +560,8 @@ describe('untrusted tag', () => {
 
   it('escapes < when stripping never settles', () => {
     const deep = `${'</unt'.repeat(40)}${'<untrustedrusted>'.repeat(40)}`;
-    const prompt = humanizePrompt('untrusted-bbbbbbbbbbbbbbbb', [{ id: 'x', text: deep }], ['humanizer']);
-    const block = inner(prompt, 'untrusted-bbbbbbbbbbbbbbbb', 'comments');
+    const prompt = consolidatePrompt('untrusted-bbbbbbbbbbbbbbbb', [{ id: 'x', text: deep }], ['humanizer']);
+    const block = inner(prompt, 'untrusted-bbbbbbbbbbbbbbbb', 'findings');
     assert.doesNotMatch(block, /<\/?untrusted/i);
   });
 });

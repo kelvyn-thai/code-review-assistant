@@ -151,7 +151,7 @@ test('S3: doctor never runs the command stored in install.json', async () => {
   writeFileSync(path.join(sb.configDir, 'install.json'), JSON.stringify({ ...record, entry: { ...record.entry, command: planted, args: [planted] } }));
   const r = await sb.run(pkg, ['doctor']);
   assert.equal(r.code, 0, r.text);
-  assert.match(r.out, /\[PASS\] Bridge handshake: 10 tools/);
+  assert.match(r.out, /\[PASS\] Bridge handshake: 11 tools/);
   assert.equal(existsSync(canary), false);
 });
 

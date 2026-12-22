@@ -59,7 +59,8 @@ Config  {gitlabHost, defaultProfile:'frontend', defaultRange:'3d', excludedSkill
 | `discover_skills` | none | `{review:[{name, description}], humanize:[{name}], missing:[string]}` |
 | `plan_review` | `{mrId, profile?}` | `{mr, files:[{path, added, deleted, status}], selected:[{skill, reason}], skipped:[{skill, reason}], limitations:[string]}` (`limitations` holds, for example, the note that the diff was cut at the size limit) |
 | `review_start` | `{mrId, profile?, skills?}` | `{jobId}`; one job runs at a time, others get `busy`; `claude_not_signed_in` when `claude auth status` reports no login; `state_corrupt` when the state file was damaged |
-| `review_status` | `{jobId}` | `{state:'running'\|'done'\|'error', stage, error?, result?}`; `result` is `{draftId, headSha, findings:[Finding], dropped:[{reason, count}], duplicatesSkipped, skillsRun, limitations:[string]}` |
+| `review_cancel` | `{jobId}` | `{state}`; returns after the model process is dead |
+| `review_status` | `{jobId?}` (without it, the running job or `{state:'idle'}`) | `{jobId, mrId, state:'running'\|'done'\|'error'\|'cancelled', stage, detail?, elapsedMs, error?, result?}`; `result` is `{draftId, headSha, findings:[Finding], dropped:[{reason, count}], duplicatesSkipped, skillsRun, limitations:[string]}` |
 | `save_draft` | `{draftId, edits:[{findingId, comment?, included?}]}` | `{draftId, included}` |
 | `post_draft` | `{draftId, findingIds, confirm:true, expectedHeadSha}` | `{results:[{findingId, status:'posted'\|'skipped_duplicate'\|'failed', mode:'inline'\|'mr_note', error?, recordFailed?}], summary}` |
 
