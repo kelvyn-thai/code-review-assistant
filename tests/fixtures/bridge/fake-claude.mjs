@@ -42,5 +42,5 @@ if (script.humanize) {
 const emit = (e) => process.stdout.write(`${JSON.stringify(e)}\n`);
 emit({ type: 'system', subtype: 'init', model: 'fake' });
 for (const skill of script.skills || []) emit({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Skill', input: { skill } }] } });
-emit({ type: 'result', subtype: script.subtype || 'success', is_error: Boolean(script.isError), total_cost_usd: 0.01, structured_output: structured });
+emit({ type: 'result', subtype: script.subtype || 'success', is_error: Boolean(script.isError), total_cost_usd: 0.01, structured_output: structured, ...script.result });
 process.exit(script.exit || 0);

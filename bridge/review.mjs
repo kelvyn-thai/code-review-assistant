@@ -150,6 +150,7 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
       job.stage = 'review';
       const raws = [];
       const skillsRun = [];
+      let limit = null;
       for (const [i, skill] of skills.entries()) {
         job.detail = `${skill} (${i + 1} of ${skills.length})`;
         try {
@@ -163,10 +164,16 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
         } catch (e) {
           signal.throwIfAborted();
           if (e.code === 'timeout' || e.code === 'unexpected_skill') throw e;
-          limitations.push(`Skill ${skill} failed to run.`);
+          if (e.code === 'usage_limit') {
+            // Every later run would fail the same way.
+            limit = e;
+            limitations.push(`${e.message}. Skills not run: ${skills.slice(i).join(', ')}.`);
+            break;
+          }
+          limitations.push(`Skill ${skill} failed to run (${e.code || 'internal'}).`);
         }
       }
-      if (!skillsRun.length && !raws.length) throw new BridgeError('claude_failed', 'No review skill completed');
+      if (!skillsRun.length && !raws.length) throw limit ?? new BridgeError('claude_failed', 'No review skill completed');
 
       job.stage = 'validate';
       job.detail = '';
@@ -215,7 +222,7 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
       }
 
       job.stage = 'humanize';
-      const merged = findings.length ? await consolidate(findings, available, limitations, left, config, { repoDir, runDir, tag, signal }) : findings;
+      const merged = findings.length && !limit ? await consolidate(findings, available, limitations, left, config, { repoDir, runDir, tag, signal }) : findings;
       signal.throwIfAborted();
 
       const draft = { draftId: randomUUID(), mr, diffRefs, headSha: mr.headSha, findings: merged, createdAt: Date.now() };
@@ -275,7 +282,7 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
     } catch (e) {
       signal.throwIfAborted();
       if (e.code === 'timeout' || e.code === 'unexpected_skill') throw e;
-      limitations.push('Consolidation failed; findings are shown as the review wrote them.');
+      limitations.push(`${e.code === 'usage_limit' ? e.message : 'Consolidation failed'}; findings are shown as the review wrote them.`);
       return findings;
     }
   }

@@ -65,6 +65,8 @@ export function createClaude({ bin = process.env.CRA_CLAUDE_BIN || 'claude', loc
   function finish(r) {
     const { skills, result } = parseStream(r.stdout);
     if (result?.subtype === 'error_max_budget_usd') throw new BridgeError('budget_exceeded', 'The review budget was exceeded');
+    // The CLI's own words say when the limit resets, which is the only thing the user can act on.
+    if (result?.api_error_status === 429) throw new BridgeError('usage_limit', `Claude usage limit reached (${String(result.result || 'no detail').slice(0, 200)})`);
     if (r.code !== 0 || !result || result.is_error || !result.structured_output) throw new BridgeError('claude_failed', 'The review model run failed');
     return { skills, structured: result.structured_output };
   }
