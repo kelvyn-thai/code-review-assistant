@@ -4,7 +4,7 @@
   "user": {},
   "mcp": {
     "servers": [
-      { "server": "Slack", "tools": ["slack_search_channels", "slack_read_channel"] },
+      { "server": "Slack", "tools": ["slack_list_user_channels", "slack_read_channel"] },
       { "server": "host:cra-bridge", "tools": ["bridge_status", "get_config", "save_config", "resolve_mrs", "discover_skills", "plan_review", "review_start", "review_status", "save_draft", "post_draft"] }
     ]
   }

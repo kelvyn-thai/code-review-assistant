@@ -84,12 +84,12 @@
   };
 
   const slack = {
-    slack_search_channels: () => ok({ channels }),
+    slack_list_user_channels: () => ok({ channels }),
     slack_read_channel: () => (scenario === 'slack-unverified' ? ok({ weird: 42 }) : ok(slackMessages())),
   };
   const servers = { 'host:cra-bridge': bridge, Slack: slack };
   const schemas = {
-    slack_search_channels: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } }, required: ['query'] },
+    slack_list_user_channels: { type: 'object', properties: { limit: { type: 'number' }, exclude_archived: { type: 'boolean' }, cursor: { type: 'string' } }, required: [] },
     slack_read_channel: { type: 'object', properties: { channel_id: { type: 'string' }, oldest: { type: 'string' }, latest: { type: 'string' }, limit: { type: 'number' }, cursor: { type: 'string' } }, required: ['channel_id'] },
   };
 

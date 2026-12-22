@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.2.1]
+
+- Fixed "Slack could not be read": the page listed channels with a search call Slack rejects without search words. It now lists the channels you belong to, public and private.
+- Fixed reading a channel: text replies are no longer rejected as unverified, and further pages are followed.
+- The page asks you to allow the new Slack tool once.
+
 ## [1.2.0]
 
 - Three review skills now ship with the app in `skills/` (code frontend engineering, security, unnecessary effects), so reviews work without installing any. Your own skill of the same name wins.
