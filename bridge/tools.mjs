@@ -94,7 +94,7 @@ export function createTools({ version, store, glab, claude, mrs, review, publish
       },
     },
     post_draft: {
-      description: 'Post selected, included findings of a stored draft to GitLab. Requires confirm true.', annotations: WRITE,
+      description: 'Post selected, included findings of a stored draft to GitLab, then one follow-up note to the author when enabled. Requires confirm true.', annotations: WRITE,
       inputSchema: obj({ draftId: str, findingIds: strs, confirm: { type: 'boolean' }, expectedHeadSha: str }, ['draftId', 'findingIds', 'confirm', 'expectedHeadSha']),
       run: (args) => publisher.post(args),
     },

@@ -1,5 +1,6 @@
 import { commentBody, buildPosition } from '../src/core/post.js';
-import { fingerprint, verifiedFingerprints } from '../src/core/findings.js';
+import { fingerprint, fingerprintMarker, verifiedFingerprints } from '../src/core/findings.js';
+import { USERNAME, renderFollowUp } from '../src/core/follow-up.js';
 import { mrPath } from './glab.mjs';
 import { BridgeError } from './proc.mjs';
 
@@ -104,7 +105,35 @@ export function createPublisher({ store, glab, mrs }) {
       }
     }
     const n = (s) => results.filter((r) => r.status === s).length;
-    return { results, summary: `${n('posted')} posted, ${n('skipped_duplicate')} skipped as duplicates, ${n('failed')} failed` };
+    let followUp;
+    try {
+      followUp = await sendFollowUp(n('posted'));
+    } catch {
+      followUp = { status: 'failed' };
+    }
+    return { results, summary: `${n('posted')} posted, ${n('skipped_duplicate')} skipped as duplicates, ${n('failed')} failed`, followUp };
+
+    // One note per head commit, sent after a post in which at least one review comment went out.
+    async function sendFollowUp(posted) {
+      const config = store.getConfig();
+      if (!config.followUpEnabled) return { status: 'disabled' };
+      const fp = `f0${expectedHeadSha}`;
+      if (store.isPosted(scope, fp) || liveMarkers.has(fp)) return { status: 'already_sent' };
+      if (!posted) return { status: 'not_needed' };
+      const author = live.mr.author;
+      // The state file and the note marker only keep hex keys, so a head that is not a hex sha could repeat the note.
+      if (!USERNAME.test(author) || !/^[0-9a-f]+$/.test(expectedHeadSha)) return { status: 'failed' };
+      const text = renderFollowUp(config.followUpTemplate, author);
+      const r = await send({ body: `${text}\n\n${fingerprintMarker(fp, store.signMarker(scope, fp))}` });
+      if (!r.ok) return { status: 'failed' };
+      liveMarkers.add(fp);
+      try {
+        store.markPosted(scope, fp, { mode: 'follow_up', discussionId: r.id });
+      } catch {
+        return { status: 'posted', author, recordFailed: true };
+      }
+      return { status: 'posted', author };
+    }
   }
 
   return { post };

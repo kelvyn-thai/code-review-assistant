@@ -6,7 +6,7 @@ const finding = (id, severity, extra = {}) => ({ id, severity, file: 'a.ts', lin
 const sessionWith = (findings, selected) => {
   const s = S.newSession();
   s.draft = { draftId: 'd', headSha: 'h', findings };
-  s.selected = new Set(selected ?? S.initialSelection(findings));
+  s.selected = new Set(selected ?? findings.filter((f) => f.severity !== 'Suggestion').map((f) => f.id));
   s.phase = 'draft';
   return s;
 };
@@ -33,9 +33,15 @@ test('mergeMrs updates a known MR instead of duplicating it', () => {
   assert.deepEqual(S.mergeMrs([{ id: 'a', t: 1 }], [{ id: 'a', t: 2 }, { id: 'b', t: 3 }]), [{ id: 'a', t: 2 }, { id: 'b', t: 3 }]);
 });
 
-test('suggestions start unselected and are grouped apart', () => {
+test('suggestions are grouped apart, and select all ticks every unposted comment while posted ones keep their tick', () => {
   const fs = [finding('1', 'Major'), finding('2', 'Suggestion'), finding('3', 'Minor')];
-  assert.deepEqual([...S.initialSelection(fs)], ['1', '3']);
+  const s = sessionWith(fs, ['1']);
+  s.results.set('1', { findingId: '1', status: 'posted' });
+  assert.deepEqual(S.openFindings(s).map((f) => f.id), ['2', '3']);
+  assert.deepEqual([...S.selectAll(s, true)], ['1', '2', '3']);
+  s.selected = S.selectAll(s, true);
+  assert.deepEqual(S.postableIds(s), ['2', '3']);
+  assert.deepEqual([...S.selectAll(s, false)], ['1']);
   assert.deepEqual(S.groupFindings(fs).suggestions.map((f) => f.id), ['2']);
 });
 
@@ -138,8 +144,8 @@ test('finding names carry severity and the issue, and the MR label is host/path!
   assert.equal(S.mrLabel({ url: 'https://gitlab.example.com/acme/dashboard/-/merge_requests/7', projectPath: 'acme/dashboard', iid: 7 }), 'gitlab.example.com/acme/dashboard!7');
 });
 
-test('unposted work is detected from selections and edits, and a finished review has none', () => {
-  const s = sessionWith([finding('1', 'Major')]);
+test('unposted work is detected from unposted comments and edits, ticked or not, and a finished review has none', () => {
+  const s = sessionWith([finding('1', 'Major')], []);
   s.baseline = new Map([['1', 'c-1']]);
   assert.equal(S.hasUnpostedWork(s), true);
   s.results.set('1', { findingId: '1', status: 'posted' });

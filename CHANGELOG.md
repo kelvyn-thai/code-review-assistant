@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0]
+
+- Review draft: each comment can be collapsed to its checkbox, severity and location, and expanded again. Edits and ticks are kept.
+- Review draft: comments now start unticked. Only the ones you tick are posted.
+- Review draft: a Select all checkbox in the header, with a count such as "2 of 10 comments selected".
+- After review comments are posted, one follow-up comment mentions the merge request author. It is sent once per commit. Turn it off or change the message in Settings; it is on by default, and the posting confirmation shows it.
+
 ## [1.3.1]
 
 - When Claude's usage limit stops a review, the page says so and shows when the limit resets, instead of "Skill failed to run" for each skill. Findings from skills that already ran are kept.

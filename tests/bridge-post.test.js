@@ -309,6 +309,98 @@ describe('post_draft', () => {
   });
 });
 
+describe('post_draft follow-up message', () => {
+  let env;
+  let server;
+  const FOLLOW_FP = `f0${HEAD}`;
+  const start = async (config = {}, routes = [postRoute()]) => {
+    env = makeEnv({ config: { gitlabHost: 'gitlab.example.com', ...config } });
+    seed(env);
+    env.setRoutes([...defaultRoutes(), ...routes]);
+    server = await startServer(env);
+  };
+  const followUps = () => posts(env).map((p) => JSON.parse(p.body)).filter((b) => !b.body.startsWith('**'));
+  afterEach(async () => {
+    await server.stop();
+    env.cleanup();
+  });
+
+  it('posts one general note mentioning the author GitLab reports, after the review comments', async () => {
+    await start();
+    const r = await server.ok('post_draft', post({ findingIds: [A.id, B.id] }));
+    assert.deepEqual(r.followUp, { status: 'posted', author: 'dev-a' });
+    assert.equal(posts(env).length, 3);
+    const note = JSON.parse(posts(env)[2].body);
+    assert.equal(note.position, undefined);
+    assert.ok(note.body.startsWith("Hi @dev-a, I've left some feedback for your consideration. Kindly review it"));
+    assert.ok(note.body.includes(signed(FOLLOW_FP)));
+    assert.equal(env.state().posted[postedKey(FOLLOW_FP)].mode, 'follow_up');
+    posts(env).forEach((p) => assertSafeGlabArgv(p.argv));
+  });
+
+  it('uses the message saved in settings', async () => {
+    await start({ followUpTemplate: 'Thanks @{{author_username}}, see my notes.' });
+    assert.equal((await server.ok('post_draft', post())).followUp.status, 'posted');
+    assert.ok(followUps()[0].body.startsWith('Thanks @dev-a, see my notes.\n\n<!-- cra:fp='));
+  });
+
+  it('sends nothing when it is turned off, and nothing when no review comment was posted', async () => {
+    await start({ followUpEnabled: false });
+    assert.deepEqual((await server.ok('post_draft', post())).followUp, { status: 'disabled' });
+    assert.equal(posts(env).length, 1);
+    await server.stop();
+    env.cleanup();
+
+    await start({}, [postRoute({ fail: true, err: 'glab: 500 Internal Server Error' })]);
+    const r = await server.ok('post_draft', post());
+    assert.deepEqual([r.results[0].status, r.followUp], ['failed', { status: 'not_needed' }]);
+    assert.equal(followUps().length, 0);
+  });
+
+  it('sends the follow-up once: later posts, retries and a restart do not repeat it', async () => {
+    await start();
+    assert.equal((await server.ok('post_draft', post())).followUp.status, 'posted');
+    assert.deepEqual((await server.ok('post_draft', post({ findingIds: [A.id, B.id] }))).followUp, { status: 'already_sent' });
+    await server.stop();
+    server = await startServer(env);
+    assert.deepEqual((await server.ok('post_draft', post({ findingIds: [A.id, B.id] }))).followUp, { status: 'already_sent' });
+    assert.equal(followUps().length, 1);
+  });
+
+  it('does not repeat a follow-up that is on GitLab but missing from local state', async () => {
+    await start();
+    env.setRoutes([{ path: `^${MR_API}/discussions\\?`, out: [{ notes: [{ body: `Hi ${signed(FOLLOW_FP)}` }] }] }, ...defaultRoutes(), postRoute()]);
+    assert.deepEqual((await server.ok('post_draft', post())).followUp, { status: 'already_sent' });
+    assert.equal(followUps().length, 0);
+  });
+
+  it('reports a failed follow-up apart from the comments, never reposts them, and sends it with the next posted comment', async () => {
+    await start({}, [postRoute({ body: '"position"' }), postRoute({ fail: true, err: 'glab: 500 Internal Server Error private-detail' })]);
+    const first = await server.ok('post_draft', post());
+    assert.deepEqual(first.results, [{ findingId: A.id, status: 'posted', mode: 'inline' }]);
+    assert.deepEqual(first.followUp, { status: 'failed' });
+    assert.ok(!JSON.stringify(first).includes('private-detail'));
+
+    env.setRoutes([...defaultRoutes(), postRoute()]);
+    // The failed attempt itself is in the log, so count from here.
+    const tried = followUps().length;
+    assert.deepEqual((await server.ok('post_draft', post())).followUp, { status: 'not_needed' });
+    assert.equal(followUps().length, tried);
+    const next = await server.ok('post_draft', post({ findingIds: [A.id, B.id] }));
+    assert.deepEqual(next.results.map((r) => r.status), ['skipped_duplicate', 'posted']);
+    assert.deepEqual(next.followUp, { status: 'posted', author: 'dev-a' });
+    assert.equal(followUps().length, tried + 1);
+  });
+
+  it('fails the follow-up, not the comments, when GitLab reports no usable author', async () => {
+    await start();
+    env.setRoutes([{ path: `^${MR_API}$`, out: gitlabMr({ author: null }) }, ...defaultRoutes(), postRoute()]);
+    const r = await server.ok('post_draft', post());
+    assert.deepEqual([r.results[0].status, r.followUp], ['posted', { status: 'failed' }]);
+    assert.equal(followUps().length, 0);
+  });
+});
+
 describe('post_draft failure reporting', () => {
   const parsed = { host: MR.host, projectPath: MR.projectPath, iid: MR.iid };
   const publisher = (finding, postDiscussion) => {

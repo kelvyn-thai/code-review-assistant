@@ -64,12 +64,26 @@ test('the built page wiring runs find -> select -> review -> post against the de
 
   button(el('detail'), 'Run review').fire('click');
   await until(() => el('detail').textContent.includes('Review draft'), 20000);
-  assert.match(el('detail').textContent, /2 comments ready/);
+  const tick = (root, pred, on = true) => { const box = root.find((n) => n.tag === 'input' && pred(n))[0]; box.checked = on; box.fire('change'); };
+  const all = (n) => n.attrs['data-focus'] === 'select-all';
+  assert.match(el('detail').textContent, /0 of 3 comments selected/);
+  assert.equal(button(el('detail'), 'Post 0 comments').disabled, true);
+  tick(el('detail'), all);
+  assert.match(el('detail').textContent, /3 of 3 comments selected/);
+  assert.equal(el('detail').find((n) => n.className === 'suggestions')[0].open, true);
+  assert.equal(el('detail').find((n) => n.tag === 'input' && n.attrs['aria-label']?.startsWith('Include ')).every((b) => b.checked), true);
+  tick(el('detail'), all, false);
+  assert.match(el('detail').textContent, /0 of 3 comments selected/);
+  for (const sev of ['Major', 'Minor']) tick(el('detail'), (n) => n.attrs['aria-label']?.startsWith(`Include ${sev}`));
+  assert.match(el('detail').textContent, /2 of 3 comments selected/);
+  assert.equal(el('detail').find((n) => all(n))[0].indeterminate, true);
 
   button(el('detail'), 'Post 2 comments').fire('click');
   assert.equal(el('confirm-dialog').open, true);
+  assert.ok(el('confirm-dialog').textContent.includes("Then 1 follow-up comment that notifies @dana.reyes:Hi @dana.reyes, I've left some feedback"));
   button(el('confirm-dialog'), 'Post 2 comments').fire('click');
   await until(() => el('detail').textContent.includes('2 posted'));
+  assert.match(el('detail').textContent, /Follow-up message posted, mentioning @dana\.reyes\./);
   assert.match(el('detail').textContent, /✓ Posted/);
   assert.ok(globalThis.__calls.includes('host:cra-bridge/post_draft'));
   assert.equal(el('banner').textContent.includes('Slack unavailable'), false);

@@ -1,11 +1,12 @@
 import { resolveRange } from '../core/date-range.js';
 import { countOtherLinks, extractMrUrls } from '../core/mr-url.js';
+import { DEFAULT_FOLLOW_UP } from '../core/follow-up.js';
 import { PROFILES } from '../core/skills.js';
 import { connectorCaller } from '../adapters/connector.js';
 import { stateStore } from '../adapters/storage.js';
 import { bridgeClient, isBridgeOffline, pollReview } from '../adapters/bridge.js';
 import { slackClient, UNVERIFIED } from '../adapters/slack.js';
-import { RANGE_PRESETS, UNASSIGNED, newSession, assigneesOf, filterByAssignee, mergeMrs, initialSelection, postableIds, postSummary, editsFor, applyPostResults, describeError, describePostError, describeSave, hasUnpostedWork, commentProblems, commentsText, countLabel, elapsedLabel, normalizePrefs, parseExcluded, mrLabel, ignoredLinksNote } from './state.js';
+import { RANGE_PRESETS, UNASSIGNED, newSession, assigneesOf, filterByAssignee, mergeMrs, selectAll, postableIds, postSummary, editsFor, applyPostResults, followUpNote, followUpText, describeError, describePostError, describeSave, hasUnpostedWork, commentProblems, commentsText, countLabel, elapsedLabel, normalizePrefs, parseExcluded, mrLabel, ignoredLinksNote } from './state.js';
 import { renderBanner, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, updateCounts, openDialog, closeDialog, preserveFocus, focusOutcome, progressText, h } from './view.js';
 
 const $ = (id) => document.getElementById(id);
@@ -143,6 +144,13 @@ const detailHandlers = {
     detailHandlers.onCommit();
   },
   onToggle: (fid, on) => { const s = sessionOf(app.selectedId); on ? s.selected.add(fid) : s.selected.delete(fid); updateCounts(app.refs, s); },
+  onToggleAll: (on) => {
+    const s = sessionOf(app.selectedId);
+    s.selected = selectAll(s, on);
+    // Suggestions sit in a closed section: never tick comments the user cannot see.
+    if (on) app.ui.suggestionsOpen = true;
+    renderDetailPanel();
+  },
   onEdit: (fid, text) => { const s = sessionOf(app.selectedId); const f = s.draft.findings.find((x) => x.id === fid); if (f) f.comment = text; updateCounts(app.refs, s); },
   onCommit: () => {
     const s = sessionOf(app.selectedId);
@@ -204,7 +212,7 @@ async function runReview(id) {
   if (!mr) return;
   const s = sessionOf(id);
   if (s.phase === 'running') return;
-  Object.assign(s, { phase: 'running', stage: 'starting', detail: '', jobId: null, startedAt: Date.now(), error: null, postError: null, draft: null, baseline: null, outcome: null, results: new Map(), selected: new Set() });
+  Object.assign(s, { phase: 'running', stage: 'starting', detail: '', jobId: null, startedAt: Date.now(), error: null, postError: null, followUpSent: false, draft: null, baseline: null, outcome: null, results: new Map(), selected: new Set() });
   say('manual-msg', '');
   renderAll();
   try {
@@ -218,7 +226,7 @@ async function runReview(id) {
     } });
     s.draft = result;
     s.error = null;
-    s.selected = initialSelection(result.findings);
+    s.selected = new Set();
     s.baseline = new Map(result.findings.map((f) => [f.id, f.comment]));
     s.phase = 'draft';
   } catch (e) {
@@ -240,7 +248,8 @@ function openConfirm() {
   const mr = selectedMr();
   const s = sessionOf(mr.id);
   const dialog = $('confirm-dialog');
-  renderConfirm(dialog, { mr, summary: postSummary(s) }, { onCancel: () => closeDialog(dialog), onConfirm: () => { closeDialog(dialog); postComments(mr.id); } });
+  const summary = postSummary(s);
+  renderConfirm(dialog, { mr, summary, followUp: followUpText(app.config, mr, s) }, { onCancel: () => closeDialog(dialog), onConfirm: () => { closeDialog(dialog); postComments(mr.id); } });
   openDialog(dialog);
 }
 
@@ -257,13 +266,14 @@ async function postComments(id) {
   try {
     await viaBridge(() => bridge.saveDraft(s.draft.draftId, editsFor(s)));
     step = 'post';
-    const { results } = await viaBridge(() => bridge.postDraft(s.draft.draftId, ids, s.draft.headSha));
+    const { results, followUp } = await viaBridge(() => bridge.postDraft(s.draft.draftId, ids, s.draft.headSha));
     applyPostResults(s, results);
+    const note = followUpNote(s, followUp);
     const count = (st) => results.filter((r) => r.status === st).length;
     const failed = count('failed');
     const headMoved = results.some((r) => r.error === 'head_changed');
     if (headMoved) s.postError = describePostError({ code: 'head_changed' }, 'post');
-    s.outcome = { tone: failed ? 'warn' : 'ok', text: `${count('posted')} posted, ${count('skipped_duplicate')} skipped as duplicates, ${failed} failed.${failed && !headMoved ? ' Failed comments stay selected so you can retry them.' : ''}` };
+    s.outcome = { tone: failed || followUp?.status === 'failed' ? 'warn' : 'ok', text: `${count('posted')} posted, ${count('skipped_duplicate')} skipped as duplicates, ${failed} failed.${failed && !headMoved ? ' Failed comments stay selected so you can retry them.' : ''}${note}` };
   } catch (e) {
     s.postError = describePostError(e, step);
   }
@@ -388,7 +398,7 @@ async function openSettings() {
       }
     }),
     onSave: async (refs) => {
-      const next = { ...app.config, gitlabHost: refs.host.value.trim(), defaultProfile: refs.profile.value, defaultRange: refs.range.value, excludedSkills: parseExcluded(refs.excluded.value) };
+      const next = { ...app.config, gitlabHost: refs.host.value.trim(), defaultProfile: refs.profile.value, defaultRange: refs.range.value, excludedSkills: parseExcluded(refs.excluded.value), followUpEnabled: refs.followUp.checked, followUpTemplate: refs.template.value.trim() || DEFAULT_FOLLOW_UP };
       if (reviewSkills.length) next.extraSkills = refs.extras.filter((c) => c.checked).map((c) => c.value);
       const before = app.config?.gitlabHost ?? '';
       try {
