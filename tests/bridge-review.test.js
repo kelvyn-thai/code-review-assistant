@@ -458,6 +458,21 @@ describe('review job', () => {
     assert.equal(done.error.code, 'claude_failed');
   });
 
+  it('stops at a usage limit, says when it resets and keeps earlier findings', async () => {
+    const limited = { isError: true, structured: undefined, result: { api_error_status: 429, result: 'resets 4pm' } };
+    // The tailwind skill runs last, so the effect skill has already reported when the limit hits.
+    env.setClaude(script().map((r) => (r.when.includes(`"${TAILWIND}"`) ? { ...r, ...limited } : r)));
+    const { result } = await review();
+    assert.equal(result.findings.length, 1);
+    assert.match(result.limitations.join(' '), /usage limit reached \(resets 4pm\)\. Skills not run: /);
+    assert.doesNotMatch(result.limitations.join(' '), /failed to run|Consolidation/);
+
+    env.setClaude(script().map((r) => ({ ...r, ...limited })));
+    const done = await review();
+    assert.deepEqual([done.state, done.error.code], ['error', 'usage_limit']);
+    assert.match(done.error.message, /resets 4pm/);
+  });
+
   it('accepts a skills subset and rejects skills that are not installed', async () => {
     env.setClaude(script());
     const bad = await server.call('review_start', { mrId: 'acme/web!7', skills: ['rm -rf'] });
