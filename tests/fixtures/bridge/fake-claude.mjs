@@ -30,8 +30,14 @@ if (script.delayMs) await new Promise((r) => setTimeout(r, script.delayMs));
 
 let structured = script.structured;
 if (script.humanize) {
-  const comments = JSON.parse(prompt.match(/<(untrusted-[0-9a-f]+) kind="comments">\n([\s\S]*?)\n<\/\1>/)[2]);
-  structured = { comments: comments.map((c) => ({ id: c.id, text: script.humanize === 'prefix' ? `Note: ${c.text}` : script.humanize === 'quickaction' ? `${c.text}\n/approve` : c.text.replaceAll('`', '') })) };
+  const found = JSON.parse(prompt.match(/<(untrusted-[0-9a-f]+) kind="findings">\n([\s\S]*?)\n<\/\1>/)[2]);
+  const text = (c) => {
+    const plain = `${c.issue}\n\n${c.recommendation}`;
+    return script.humanize === 'quickaction' ? `${plain}\n/approve` : script.humanize === 'strip' ? plain.replaceAll('`', '') : script.humanize === 'invent' ? `${plain} Also check \`madeUp\`.` : `Note: ${plain}`;
+  };
+  structured = { comments: script.humanize === 'merge'
+    ? [{ ids: found.map((c) => c.id), severity: found.at(-1).severity, text: `Note: ${found[0].issue}` }]
+    : found.map((c) => ({ ids: [c.id], severity: c.severity, text: text(c) })) };
 }
 const emit = (e) => process.stdout.write(`${JSON.stringify(e)}\n`);
 emit({ type: 'system', subtype: 'init', model: 'fake' });

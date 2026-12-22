@@ -49,7 +49,9 @@ UNVERIFIED: that an Artifact reaches this server as `host:cra-bridge` (the mappi
 
 ## Tools
 
-`bridge_status`, `get_config`, `save_config`, `resolve_mrs`, `discover_skills`, `plan_review`, `review_start`, `review_status`, `save_draft`, `post_draft`. There is no shell tool and no tool takes a command or arbitrary glab arguments.
+`bridge_status`, `get_config`, `save_config`, `resolve_mrs`, `discover_skills`, `plan_review`, `review_start`, `review_status`, `review_cancel`, `save_draft`, `post_draft`. There is no shell tool and no tool takes a command or arbitrary glab arguments.
+
+`bridge_status`, `get_config`, `resolve_mrs`, `discover_skills`, `plan_review` and `review_status` declare `readOnlyHint: true`, so a host can run them without asking for each call (status polling depends on this). `save_config`, `review_start`, `review_cancel`, `save_draft` and `post_draft` declare `readOnlyHint: false` and keep the host's approval.
 
 Failures return `isError` with a JSON `{code, message}`. Messages never contain output from GitLab, glab or claude.
 

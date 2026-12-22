@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { duplicateStatus, validateFinding } from '../src/core/findings.js';
+import { SEVERITIES, duplicateStatus, validateFinding } from '../src/core/findings.js';
 import { neutralizeQuickActions } from '../src/core/post.js';
 import { PROFILES, selectSkills } from '../src/core/skills.js';
 import { MAX_PAGES, mrPath, projectApi } from './glab.mjs';
@@ -31,9 +31,11 @@ const MAX_NEST = 20;
 const checkSkills = (invoked, allowed) => {
   if (invoked.some((s) => !allowed.includes(s))) throw new BridgeError('unexpected_skill', 'The review model invoked a skill that was not selected, so the run was discarded');
 };
-const HUMANIZE_SCHEMA = { type: 'object', required: ['comments'], additionalProperties: false,
-  properties: { comments: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'text'],
-    properties: { id: { type: 'string' }, text: { type: 'string' } } } } } };
+const CONSOLIDATE_SCHEMA = { type: 'object', required: ['comments'], additionalProperties: false,
+  properties: { comments: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['ids', 'severity', 'text'],
+    properties: { ids: { type: 'array', minItems: 1, items: { type: 'string' } }, severity: { enum: ['Critical', 'Major', 'Minor', 'Suggestion'] }, text: { type: 'string' } } } } } };
+// Findings further apart than this are never merged, whatever the model says.
+const MERGE_LINES = 5;
 
 // A per-run random tag name cannot be guessed by the MR author. Stripping until stable also defeats payloads that rebuild
 // a closing tag after one removal pass (e.g. "</unt<untrustedrusted>").
@@ -58,16 +60,19 @@ export const reviewPrompt = (tag, skill, description, diff, repoDir) => [
   untrusted(tag, 'diff', diff),
 ].join('\n\n');
 
-export const humanizePrompt = (tag, comments, skills) => [
-  `Invoke the Skill tool for ${skills.map((n) => `"${n}"`).join(' and then for ')}. Rewrite each review comment below.`,
-  'Goal: concise, natural, respectful, actionable. Humanizer sets the tone. Use caveman only as a light brevity pass: drop filler words but keep full sentences polite and readable.',
-  'Return JSON matching the schema: {"comments":[{"id":"<same id>","text":"<rewritten comment>"}]} with one entry per input comment.',
-  'Keep every code identifier in backticks exactly as written and keep the technical meaning. Do not add new claims.',
+export const consolidatePrompt = (tag, findings, skills) => [
+  skills.length ? `Invoke the Skill tool for ${skills.map((n) => `"${n}"`).join(' and then for ')}.` : '',
+  'Several review skills looked at the same change. Merge the findings that describe the same problem into one entry, then write one GitLab comment per entry.',
+  'Merge only findings about the same defect with the same fix, in the same file and nearby lines. Different defects stay separate, even on one line.',
+  'severity: when merged findings disagree, choose the one their evidence supports.',
+  'text: write it as a senior engineer talking to a colleague. At most 3 short sentences: what is wrong, why it matters only if that is not obvious, and what to do. No headings, lists, praise or restating the code. Claim nothing the findings do not state.',
+  'Use humanizer for tone and caveman only as a light brevity pass: keep full, polite sentences. Keep code identifiers in backticks exactly as written.',
+  'Return JSON matching the schema: {"comments":[{"ids":["<id>"],"severity":"<severity>","text":"<comment>"}]}. Every input id appears in exactly one entry.',
   rules(tag),
-  untrusted(tag, 'comments', JSON.stringify(comments)),
-].join('\n\n');
+  untrusted(tag, 'findings', JSON.stringify(findings)),
+].filter(Boolean).join('\n\n');
 
-const ticks = (s) => [...new Set([...s.matchAll(/`([^`]+)`/g)].map((m) => m[1]))].sort().join('|');
+const ticks = (s) => [...s.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
 
 const INSTRUCTION_NAMES = new Set(['.claude', 'claude.md', 'claude.local.md', 'agents.md', '.agents', '.codex', '.cursor', '.cursorrules', '.windsurfrules', '.clinerules', 'gemini.md', '.gemini', 'skill.md', 'copilot-instructions.md', '.git']);
 const INSTRUCTION_PATTERNS = [/^\.mcp.*\.json$/];
@@ -84,7 +89,9 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
 
   async function execute(job, { parsed, profile, only }) {
     const deadline = Date.now() + JOB_CAP_MS;
+    const { signal } = job.abort;
     const left = () => {
+      signal.throwIfAborted();
       if (deadline - Date.now() <= 0) throw new BridgeError('timeout', 'The review exceeded its time limit');
       return deadline - Date.now();
     };
@@ -96,6 +103,7 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
     const repoDir = path.join(dir, 'repo');
     const runDir = path.join(dir, 'run');
     mkdirSync(repoDir);
+    job.dir = dir;
     try {
       job.stage = 'diff';
       const { mr, diffRefs, description } = await mrs.fetchMr(parsed);
@@ -107,6 +115,7 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
       let bytes = 0;
       let skippedConfig = 0;
       for (const f of diff.files) {
+        signal.throwIfAborted();
         const rel = safeRel(f.path);
         if (f.status === 'deleted' || !rel) continue;
         if (isInstructionFile(rel)) {
@@ -141,15 +150,18 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
       job.stage = 'review';
       const raws = [];
       const skillsRun = [];
-      for (const skill of skills) {
+      for (const [i, skill] of skills.entries()) {
+        job.detail = `${skill} (${i + 1} of ${skills.length})`;
         try {
-          const run = await claude.run({ prompt: reviewPrompt(tag, skill, description, diff.text, repoDir), schema: FINDINGS_SCHEMA, tools: ['Skill', 'Read', 'Grep', 'Glob'], skills: [skill], repoDir, runDir, budgetUsd: config.reviewBudgetUsd, timeoutMs: left() });
+          const run = await claude.run({ prompt: reviewPrompt(tag, skill, description, diff.text, repoDir), schema: FINDINGS_SCHEMA, tools: ['Skill', 'Read', 'Grep', 'Glob'], skills: [skill], repoDir, runDir, budgetUsd: config.reviewBudgetUsd, timeoutMs: left(), signal });
+          signal.throwIfAborted();
           checkSkills(run.skills, skills);
           const invoked = run.skills.includes(skill);
           if (invoked) skillsRun.push(skill);
           else limitations.push(`The model did not invoke skill ${skill}; its findings are labelled unattributed and excluded by default.`);
           for (const f of run.structured.findings || []) raws.push({ ...f, skill: invoked ? skill : 'unattributed' });
         } catch (e) {
+          signal.throwIfAborted();
           if (e.code === 'timeout' || e.code === 'unexpected_skill') throw e;
           limitations.push(`Skill ${skill} failed to run.`);
         }
@@ -157,6 +169,7 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
       if (!skillsRun.length && !raws.length) throw new BridgeError('claude_failed', 'No review skill completed');
 
       job.stage = 'validate';
+      job.detail = '';
       const readFile = (p) => {
         const rel = safeRel(p);
         try {
@@ -202,12 +215,13 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
       }
 
       job.stage = 'humanize';
-      if (findings.length) await humanize(findings, available, limitations, left, config, { repoDir, runDir, tag });
+      const merged = findings.length ? await consolidate(findings, available, limitations, left, config, { repoDir, runDir, tag, signal }) : findings;
+      signal.throwIfAborted();
 
-      const draft = { draftId: randomUUID(), mr, diffRefs, headSha: mr.headSha, findings, createdAt: Date.now() };
+      const draft = { draftId: randomUUID(), mr, diffRefs, headSha: mr.headSha, findings: merged, createdAt: Date.now() };
       store.saveDraft(draft);
       return {
-        draftId: draft.draftId, headSha: mr.headSha, findings,
+        draftId: draft.draftId, headSha: mr.headSha, findings: merged,
         dropped: [...dropped].map(([reason, count]) => ({ reason, count })),
         duplicatesSkipped, skillsRun, limitations,
       };
@@ -216,39 +230,59 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
     }
   }
 
-  async function humanize(findings, available, limitations, left, config, { repoDir, runDir, tag }) {
+  // Returns one finding per problem. On any failure the validated findings are returned as the skills wrote them.
+  async function consolidate(findings, available, limitations, left, config, { repoDir, runDir, tag, signal }) {
     const wanted = HUMANIZE_SKILLS.filter((n) => !available.missing.includes(n));
-    if (!wanted.length) {
-      limitations.push(`Humanize skills not installed (${available.missing.join(', ')}); comments are left as the review wrote them.`);
-      return;
-    }
-    if (available.missing.length) limitations.push(`Humanize skill not installed (${available.missing.join(', ')}); only ${wanted.join(', ')} was applied.`);
+    if (available.missing.length) limitations.push(`Humanize skills not installed: ${available.missing.join(', ')}.`);
     try {
-      const comments = findings.map((f) => ({ id: f.id, text: f.comment }));
-      const run = await claude.run({ prompt: humanizePrompt(tag, comments, wanted), schema: HUMANIZE_SCHEMA, tools: ['Skill'], skills: wanted, repoDir, runDir, budgetUsd: config.reviewBudgetUsd, timeoutMs: left() });
+      const input = findings.map(({ id, severity, file, line, issue, recommendation, evidence }) => ({ id, severity, file, line, issue, recommendation, evidence }));
+      const run = await claude.run({ prompt: consolidatePrompt(tag, input, wanted), schema: CONSOLIDATE_SCHEMA, tools: ['Skill'], skills: wanted, repoDir, runDir, budgetUsd: config.reviewBudgetUsd, timeoutMs: left(), signal });
+      signal.throwIfAborted();
       checkSkills(run.skills, HUMANIZE_SKILLS);
       if (!wanted.every((n) => run.skills.includes(n))) {
-        limitations.push(`Humanizing did not run ${wanted.filter((n) => !run.skills.includes(n)).join(', ')}; the original text was kept.`);
-        return;
+        limitations.push(`Consolidation did not run ${wanted.filter((n) => !run.skills.includes(n)).join(', ')}; findings are shown as the review wrote them.`);
+        return findings;
       }
+      const open = new Map(findings.map((f) => [f.id, f]));
+      const out = [];
       let kept = 0;
-      for (const f of findings) {
-        const out = (run.structured.comments || []).find((c) => c.id === f.id);
-        if (out && typeof out.text === 'string' && out.text.trim() && out.text.length <= MAX_COMMENT && ticks(out.text) === ticks(f.comment)) {
-          f.originalComment = f.comment;
-          f.comment = neutralizeQuickActions(out.text.trim());
+      for (const entry of run.structured.comments || []) {
+        const members = [...new Set(entry.ids)].map((id) => open.get(id)).filter(Boolean)
+          .sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
+        const [lead, ...rest] = members;
+        const unsafe = (f) => f.file !== lead.file || Math.abs(f.line - lead.line) > MERGE_LINES || (f.skill === 'unattributed') !== (lead.skill === 'unattributed');
+        if (!lead || rest.some(unsafe)) continue;
+        const known = new Set(members.flatMap((f) => [f.evidence, ...ticks(`${f.comment}\n${f.issue}\n${f.recommendation}`)]));
+        const inSource = members.map((f) => f.evidence).join('\n');
+        const text = typeof entry.text === 'string' ? entry.text.trim() : '';
+        const keepsName = !ticks(lead.comment).length || ticks(text).length > 0;
+        if (text && text.length <= MAX_COMMENT && keepsName && ticks(text).every((t) => known.has(t) || inSource.includes(t))) {
+          lead.originalComment = lead.comment;
+          lead.comment = neutralizeQuickActions(text);
         } else kept++;
+        // Suggestions are hidden and unticked, so a merge never turns a real finding into one.
+        if (entry.severity !== 'Suggestion' && members.some((f) => f.severity === entry.severity)) lead.severity = entry.severity;
+        if (rest.length) {
+          lead.related = rest.map(({ severity, line, issue, recommendation, evidence, skill }) => ({ severity, line, issue, recommendation, evidence, skill }));
+          lead.included = members.some((f) => f.included);
+          if (members.some((f) => f.possiblyCommented)) lead.possiblyCommented = true;
+        }
+        for (const f of members) open.delete(f.id);
+        out.push(lead);
       }
-      if (kept) limitations.push(`Humanizing changed identifiers or failed for ${kept} comment(s); the original text was kept.`);
+      if (kept) limitations.push(`${kept} rewritten comment(s) added an unknown identifier or were unusable; the original text was kept.`);
+      return [...out, ...open.values()];
     } catch (e) {
+      signal.throwIfAborted();
       if (e.code === 'timeout' || e.code === 'unexpected_skill') throw e;
-      limitations.push('Humanizing failed; comments are left as the review wrote them.');
+      limitations.push('Consolidation failed; findings are shown as the review wrote them.');
+      return findings;
     }
   }
 
   async function start({ mrId, profile, skills }) {
     if (running) throw new BridgeError('busy', 'A review is already running');
-    const job = { jobId: randomUUID(), state: 'running', stage: 'diff' };
+    const job = { jobId: randomUUID(), mrId, state: 'running', stage: 'diff', detail: '', startedAt: Date.now(), abort: new AbortController() };
     running = job;
     let parsed;
     try {
@@ -268,19 +302,43 @@ export function createReviewRunner({ store, glab, claude, mrs, discover }) {
     }
     jobs.set(job.jobId, job);
     if (jobs.size > 10) jobs.delete(jobs.keys().next().value);
-    execute(job, { parsed, profile: profile || store.getConfig().defaultProfile, only: skills })
+    job.settled = execute(job, { parsed, profile: profile || store.getConfig().defaultProfile, only: skills })
       .then((result) => Object.assign(job, { state: 'done', stage: 'done', result }))
-      .catch((e) => Object.assign(job, { state: 'error', error: { code: e.code || 'internal', message: e.code ? e.message : 'Unexpected bridge error' } }))
+      .catch((e) => Object.assign(job, job.abort.signal.aborted
+        ? { state: 'cancelled' }
+        : { state: 'error', error: { code: e.code || 'internal', message: e.code ? e.message : 'Unexpected bridge error' } }))
       .finally(() => { running = null; });
     return { jobId: job.jobId };
   }
 
-  function status(jobId) {
-    const job = jobs.get(jobId);
-    if (!job) throw new BridgeError('unknown_job', 'No such review job');
-    const { state, stage, error, result } = job;
-    return { state, stage, ...(error ? { error } : {}), ...(result ? { result } : {}) };
+  function view({ jobId, mrId, state, stage, detail, startedAt, error, result }) {
+    return { jobId, mrId, state, stage, ...(detail ? { detail } : {}), elapsedMs: Date.now() - startedAt, ...(error ? { error } : {}), ...(result ? { result } : {}) };
   }
 
-  return { start, status };
+  // Without a jobId: the review running now, so a reloaded page can find it again.
+  function status(jobId) {
+    if (jobId === undefined) return running?.settled ? view(running) : { state: 'idle' };
+    const job = jobs.get(jobId);
+    if (!job) throw new BridgeError('unknown_job', 'No such review job');
+    return view(job);
+  }
+
+  // Resolves only after the model process is dead and the work folder is removed.
+  async function cancel(jobId) {
+    const job = jobs.get(jobId);
+    if (!job) throw new BridgeError('unknown_job', 'No such review job');
+    if (job.state === 'running') {
+      job.abort.abort();
+      await job.settled;
+    }
+    return { state: job.state };
+  }
+
+  // Synchronous, because the process exits right after: the job's own cleanup never gets to run.
+  function stop() {
+    running?.abort.abort();
+    if (running?.dir) rmSync(running.dir, { recursive: true, force: true });
+  }
+
+  return { start, status, cancel, stop };
 }

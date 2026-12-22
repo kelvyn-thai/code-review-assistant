@@ -5,8 +5,8 @@ import { connectorCaller } from '../adapters/connector.js';
 import { stateStore } from '../adapters/storage.js';
 import { bridgeClient, isBridgeOffline, pollReview } from '../adapters/bridge.js';
 import { slackClient, UNVERIFIED } from '../adapters/slack.js';
-import { RANGE_PRESETS, UNASSIGNED, newSession, assigneesOf, filterByAssignee, mergeMrs, initialSelection, postableIds, postSummary, editsFor, applyPostResults, describeError, describePostError, describeSave, hasUnpostedWork, commentProblems, commentsText, normalizePrefs, parseExcluded, mrLabel, ignoredLinksNote } from './state.js';
-import { renderBanner, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, updateCounts, openDialog, closeDialog, preserveFocus, focusOutcome, stageLabel, h } from './view.js';
+import { RANGE_PRESETS, UNASSIGNED, newSession, assigneesOf, filterByAssignee, mergeMrs, initialSelection, postableIds, postSummary, editsFor, applyPostResults, describeError, describePostError, describeSave, hasUnpostedWork, commentProblems, commentsText, countLabel, elapsedLabel, normalizePrefs, parseExcluded, mrLabel, ignoredLinksNote } from './state.js';
+import { renderBanner, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, updateCounts, openDialog, closeDialog, preserveFocus, focusOutcome, progressText, h } from './view.js';
 
 const $ = (id) => document.getElementById(id);
 const PROFILE_OPTIONS = Object.entries(PROFILES).map(([value, p]) => ({ value, label: p.label ?? value }));
@@ -19,7 +19,7 @@ const CHANNEL_NOTICE = {
 
 const app = {
   mrs: [], sessions: new Map(), selectedId: null, checked: new Set(), channels: [], profile: 'frontend', config: null,
-  bridge: 'unknown', slack: 'unknown', prefs: normalizePrefs(null), ui: { skillsOpen: false, suggestionsOpen: false }, refs: {}, busy: false, account: null, configDir: '', runningChecked: false,
+  bridge: 'unknown', running: null, slack: 'unknown', prefs: normalizePrefs(null), ui: { skillsOpen: false, suggestionsOpen: false }, refs: {}, busy: false, account: null, configDir: '', runningChecked: false,
 };
 let bridge;
 let slack;
@@ -51,9 +51,10 @@ function notices() {
       { text: 'Restart Claude Desktop and open this page in the Claude app. Local servers are not reachable from a browser tab.' }], repo: true, retry: 'Check again' });
   }
   if (app.slack !== 'ok' && app.slack !== 'unknown') list.push({ id: 'slack', tone: 'info', title: 'Slack unavailable', message: CHANNEL_NOTICE[app.slack] ?? 'Slack could not be read. Paste merge request links below instead.', retry: 'Try Slack again' });
+  if (app.running) list.push({ id: 'running', tone: 'info', title: 'A review is already running', message: `${app.running.label}: ${progressText(app.running)} ${elapsedLabel(Date.now() - app.running.startedAt)} so far. This page did not start it, so its result will not appear here. Run the review again after it ends.`, retry: 'Cancel that review' });
   return list;
 }
-const renderNotices = () => renderBanner($('banner'), notices(), { onRetry: (id) => (id === 'bridge' ? checkBridge() : loadChannels()) });
+const renderNotices = () => renderBanner($('banner'), notices(), { onRetry: (id) => (id === 'bridge' ? checkBridge() : id === 'running' ? cancelJob(app.running.jobId) : loadChannels()) });
 
 const visibleMrs = () => filterByAssignee(app.mrs, app.prefs.assignee);
 const checkedVisible = () => {
@@ -62,6 +63,7 @@ const checkedVisible = () => {
 };
 const syncReviewChecked = () => {
   const n = checkedVisible().length;
+  $('count').textContent = countLabel(app.mrs.length, visibleMrs().length, n);
   $('review-checked').hidden = n === 0;
   $('review-checked').disabled = app.runningChecked;
   $('review-checked').textContent = `Review checked (${n})`;
@@ -72,7 +74,6 @@ const renderAll = () => preserveFocus($('detail'), drawAll);
 function drawAll() {
   const visible = visibleMrs();
   renderList($('mr-list'), { mrs: app.mrs, visible, selectedId: app.selectedId, checked: app.checked, sessions: app.sessions }, listHandlers);
-  $('count').textContent = `${visible.length}${visible.length !== app.mrs.length ? ` of ${app.mrs.length}` : ''}`;
   syncReviewChecked();
   fillAssignees();
   drawDetail();
@@ -151,7 +152,41 @@ const detailHandlers = {
     }
   },
   onPost: () => openConfirm(),
+  onCancel: () => {
+    const s = sessionOf(app.selectedId);
+    s.stage = 'cancelling';
+    s.detail = '';
+    // Set on the click: the review can finish while the host is still asking to allow the cancel.
+    app.stopQueue = true;
+    renderDetailPanel();
+    cancelJob(s.jobId);
+  },
 };
+
+// Called straight from a click: the bridge marks cancel as a write, so the host asks first and needs that gesture.
+async function cancelJob(jobId) {
+  try {
+    await viaBridge(() => bridge.reviewCancel(jobId));
+    if (app.running?.jobId === jobId) { app.running = null; renderNotices(); }
+  } catch (e) {
+    // Declined or failed: the review is still running, so the button has to work again.
+    app.stopQueue = false;
+    for (const s of app.sessions.values()) if (s.jobId === jobId && s.stage === 'cancelling') s.stage = 'review';
+    renderDetailPanel();
+    say('queue-msg', `Could not cancel: ${describeError(e).message}`);
+  }
+}
+
+async function findRunning() {
+  try {
+    const s = await viaBridge(() => bridge.reviewStatus());
+    const mine = [...app.sessions.values()].some((x) => x.jobId === s?.jobId && x.phase === 'running');
+    app.running = s?.state === 'running' && !mine ? { ...s, startedAt: Date.now() - s.elapsedMs, label: s.mrId } : null;
+  } catch {
+    app.running = null;
+  }
+  renderNotices();
+}
 
 function ask(copy, onYes) {
   const dialog = $('ask-dialog');
@@ -164,12 +199,18 @@ async function runReview(id) {
   if (!mr) return;
   const s = sessionOf(id);
   if (s.phase === 'running') return;
-  Object.assign(s, { phase: 'running', stage: 'starting', error: null, postError: null, draft: null, baseline: null, outcome: null, results: new Map(), selected: new Set() });
+  Object.assign(s, { phase: 'running', stage: 'starting', detail: '', jobId: null, startedAt: Date.now(), error: null, postError: null, draft: null, baseline: null, outcome: null, results: new Map(), selected: new Set() });
   say('manual-msg', '');
   renderAll();
   try {
     const { jobId } = await viaBridge(() => bridge.reviewStart(id, app.profile));
-    const result = await pollReview(bridge, jobId, { onStage: (stage) => { s.stage = stage; if (app.selectedId === id && app.refs.stage) app.refs.stage.textContent = stageLabel(stage); } });
+    s.jobId = jobId;
+    if (app.running) { app.running = null; renderNotices(); }
+    if (app.selectedId === id) renderDetailPanel();
+    const result = await pollReview(bridge, jobId, { onStage: (stage, status) => {
+      if (s.stage !== 'cancelling') Object.assign(s, { stage, detail: status.detail ?? '' });
+      if (app.selectedId === id && app.refs.stage) app.refs.stage.textContent = progressText(s);
+    } });
     s.draft = result;
     s.error = null;
     s.selected = initialSelection(result.findings);
@@ -177,8 +218,14 @@ async function runReview(id) {
     s.phase = 'draft';
   } catch (e) {
     s.phase = 'idle';
+    if (e.code === 'review_cancelled') {
+      say('queue-msg', `Review of ${mrLabel(mr)} cancelled. Nothing was posted.`);
+      renderAll();
+      return 'cancelled';
+    }
     s.error = describeError(e);
     if (isBridgeOffline(e)) { app.bridge = 'offline'; renderNotices(); }
+    if (e.code === 'busy') await findRunning();
   }
   renderAll();
   if (s.error && app.selectedId === id) focusOutcome($('detail'));
@@ -307,6 +354,7 @@ async function checkBridge() {
     if (!app.prefs.range && app.config?.defaultRange) setRange(app.config.defaultRange);
     app.profile = app.config?.defaultProfile ?? app.profile;
     renderAll();
+    await findRunning();
   } catch {
     renderNotices();
   }
@@ -368,6 +416,7 @@ async function openSettings() {
 async function runChecked() {
   if (app.runningChecked) return;
   app.runningChecked = true;
+  app.stopQueue = false;
   syncReviewChecked();
   say('queue-msg', '');
   const queue = checkedVisible();
@@ -384,7 +433,7 @@ async function runChecked() {
         renderAll();
         continue;
       }
-      await runReview(id);
+      if (await runReview(id) === 'cancelled' || app.stopQueue) return;
       if (s.error) {
         const left = queue.slice(i + 1).filter((x) => sessionOf(x).phase === 'idle').length;
         say('queue-msg', `Queue stopped at ${mrLabel(mr)}: ${s.error.message.replace(/\.$/, '')}; ${left} not reviewed.`);
@@ -462,6 +511,10 @@ async function start() {
   $('settings-btn').addEventListener('click', openSettings);
   $('review-checked').addEventListener('click', runChecked);
 
+  setInterval(() => {
+    const s = app.selectedId ? app.sessions.get(app.selectedId) : null;
+    if (s?.phase === 'running' && app.refs.elapsed) app.refs.elapsed.textContent = elapsedLabel(Date.now() - s.startedAt);
+  }, 1000)?.unref?.();
   renderAll();
   await Promise.all([checkBridge(), loadChannels()]);
 }

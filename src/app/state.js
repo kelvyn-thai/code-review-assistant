@@ -16,6 +16,7 @@ export const UNASSIGNED = '__unassigned__';
 export const SEVERITY_ORDER = ['Critical', 'Major', 'Minor', 'Suggestion'];
 export const RANGE_PRESETS = [
   { value: 'today', label: 'Today' },
+  { value: 'yesterday', label: 'Yesterday' },
   { value: '3d', label: 'Last 3 days' },
   { value: '7d', label: 'Last 7 days' },
   { value: 'custom', label: 'Custom' },
@@ -143,6 +144,7 @@ const ERROR_COPY = {
   busy: ['busy', 'The bridge is already running another review. Try again when it finishes.'],
   wrong_host: ['wrong_host', 'This link points to a different GitLab host than the one configured in Settings.'],
   not_found: ['not_found', 'Merge request not found, or glab cannot read it.'],
+  rate_limited: ['rate_limited', 'Claude is limiting how often this page may call the bridge. Wait a minute, then try again.'],
   review_timeout: ['review_error', 'The review took longer than 12 minutes. It may still be running in the bridge.'],
   needs_reauth: ['reauth', 'Reconnect the connector in claude.ai Settings, then retry.'],
   approval_required: ['approval', 'Approve the connector call when Claude asks, then retry.'],
@@ -160,6 +162,13 @@ export function describeError(e) {
   if (known) return { kind: known[0], code, message: known[1], detail: e?.message ?? '' };
   return { kind: 'review_error', code, message: e?.message || 'Something went wrong.', detail: '' };
 }
+
+export const countLabel = (total, shown, selected) => `${total} total · ${shown} shown · ${selected} selected`;
+
+export const elapsedLabel = (ms) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
+};
 
 export const ignoredLinksNote = (n) => (n > 0 ? ` ${n} ${n === 1 ? 'link' : 'links'} ignored (not merge requests).` : '');
 

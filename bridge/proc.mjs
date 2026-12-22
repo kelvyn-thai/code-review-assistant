@@ -17,7 +17,7 @@ export function safeEnv() {
   return env;
 }
 
-export function runProcess(bin, args, { input = '', cwd, timeoutMs = 60_000, maxBytes = MAX_OUTPUT_BYTES } = {}) {
+export function runProcess(bin, args, { input = '', cwd, timeoutMs = 60_000, maxBytes = MAX_OUTPUT_BYTES, signal } = {}) {
   return new Promise((resolve, reject) => {
     const out = { stdout: '', stderr: '' };
     const size = { stdout: 0, stderr: 0 };
@@ -41,6 +41,8 @@ export function runProcess(bin, args, { input = '', cwd, timeoutMs = 60_000, max
       timedOut = true;
       killGroup();
     }, timeoutMs);
+    signal?.addEventListener('abort', killGroup, { once: true });
+    if (signal?.aborted) killGroup();
     for (const name of ['stdout', 'stderr']) {
       child[name].on('data', (d) => {
         if (settled) return;

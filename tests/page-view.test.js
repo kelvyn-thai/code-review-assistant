@@ -318,7 +318,7 @@ test('stage labels cover every real bridge stage and fall back readably', () => 
   assert.equal(stageLabel('diff'), 'Reading the merge request…');
   assert.equal(stageLabel('review'), 'Running review skills…');
   assert.equal(stageLabel('validate'), 'Checking findings against the diff…');
-  assert.equal(stageLabel('humanize'), 'Polishing comments…');
+  assert.equal(stageLabel('humanize'), 'Merging findings and writing comments…');
   assert.equal(stageLabel('starting'), 'Starting…');
   assert.equal(stageLabel(''), 'Running…');
   assert.equal(stageLabel('some_new-stage'), 'Some new stage…');

@@ -7,11 +7,14 @@ import { BridgeError } from './proc.mjs';
 const obj = (properties = {}, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const str = { type: 'string' };
 const strs = { type: 'array', items: str };
+// Hosts skip the per-call approval only for tools that declare readOnlyHint true. Never mark a tool that writes.
+const READ = { readOnlyHint: true };
+const WRITE = { readOnlyHint: false };
 
 export function createTools({ version, store, glab, claude, mrs, review, publisher, discover }) {
   const tools = {
     bridge_status: {
-      description: 'Bridge version, glab sign-in, GitLab host, claude availability, the claude account headless runs use, and config.',
+      description: 'Bridge version, glab sign-in, GitLab host, claude availability, the claude account headless runs use, and config.', annotations: READ,
       inputSchema: obj(),
       run: async () => ({
         version, glabAuthenticated: await glab.authenticated(), gitlabHost: await glab.resolveHost(),
@@ -19,9 +22,9 @@ export function createTools({ version, store, glab, claude, mrs, review, publish
         configDir: process.env.CLAUDE_CONFIG_DIR ? 'custom' : 'default', config: store.getConfig(),
       }),
     },
-    get_config: { description: 'Read the saved configuration.', inputSchema: obj(), run: async () => store.getConfig() },
+    get_config: { description: 'Read the saved configuration.', annotations: READ, inputSchema: obj(), run: async () => store.getConfig() },
     save_config: {
-      description: 'Validate and save the configuration.',
+      description: 'Validate and save the configuration.', annotations: WRITE,
       inputSchema: obj({ config: { type: 'object' } }, ['config']),
       run: async ({ config }) => {
         if (!config || typeof config !== 'object') throw new BridgeError('invalid_argument', 'config is required');
@@ -31,13 +34,13 @@ export function createTools({ version, store, glab, claude, mrs, review, publish
       },
     },
     resolve_mrs: {
-      description: 'Look up merge requests from GitLab URLs on the configured host.',
+      description: 'Look up merge requests from GitLab URLs on the configured host.', annotations: READ,
       inputSchema: obj({ urls: strs }, ['urls']),
       run: ({ urls }) => mrs.resolve(urls),
     },
-    discover_skills: { description: 'List installed review and humanize skills.', inputSchema: obj(), run: async () => discover() },
+    discover_skills: { description: 'List installed review and humanize skills.', annotations: READ, inputSchema: obj(), run: async () => discover() },
     plan_review: {
-      description: 'Show the changed files and which review skills would run.',
+      description: 'Show the changed files and which review skills would run.', annotations: READ,
       inputSchema: obj({ mrId: str, profile: str }, ['mrId']),
       run: async ({ mrId, profile }) => {
         const config = store.getConfig();
@@ -55,17 +58,22 @@ export function createTools({ version, store, glab, claude, mrs, review, publish
       },
     },
     review_start: {
-      description: 'Start a background review of one merge request.',
+      description: 'Start a background review of one merge request.', annotations: WRITE,
       inputSchema: obj({ mrId: str, profile: str, skills: strs }, ['mrId']),
       run: (args) => review.start(args),
     },
     review_status: {
-      description: 'Poll a review job.',
-      inputSchema: obj({ jobId: str }, ['jobId']),
+      description: 'Poll a review job. Without jobId, the review running now.', annotations: READ,
+      inputSchema: obj({ jobId: str }),
       run: async ({ jobId }) => review.status(jobId),
     },
+    review_cancel: {
+      description: 'Stop a running review and its model process.', annotations: WRITE,
+      inputSchema: obj({ jobId: str }, ['jobId']),
+      run: async ({ jobId }) => review.cancel(jobId),
+    },
     save_draft: {
-      description: 'Edit comment text or inclusion of findings in a stored draft.',
+      description: 'Edit comment text or inclusion of findings in a stored draft.', annotations: WRITE,
       inputSchema: obj({ draftId: str, edits: { type: 'array', items: obj({ findingId: str, comment: str, included: { type: 'boolean' } }, ['findingId']) } }, ['draftId', 'edits']),
       run: async ({ draftId, edits }) => {
         const draft = store.getDraft(draftId);
@@ -86,7 +94,7 @@ export function createTools({ version, store, glab, claude, mrs, review, publish
       },
     },
     post_draft: {
-      description: 'Post selected, included findings of a stored draft to GitLab. Requires confirm true.',
+      description: 'Post selected, included findings of a stored draft to GitLab. Requires confirm true.', annotations: WRITE,
       inputSchema: obj({ draftId: str, findingIds: strs, confirm: { type: 'boolean' }, expectedHeadSha: str }, ['draftId', 'findingIds', 'confirm', 'expectedHeadSha']),
       run: (args) => publisher.post(args),
     },

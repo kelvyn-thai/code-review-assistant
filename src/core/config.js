@@ -1,6 +1,6 @@
 import { PROFILES } from './skills.js';
 
-const RANGES = ['today', '3d', '7d'];
+const RANGES = ['today', 'yesterday', '3d', '7d'];
 const HOSTNAME = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d+)?$/;
 
 export const DEFAULT_CONFIG = Object.freeze({

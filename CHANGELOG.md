@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.3.0]
+
+- Date range has a Yesterday choice.
+- The list header shows how many merge requests there are in total, shown and ticked.
+- A running review shows its stage, the current skill and elapsed time, and can be cancelled; its model process is stopped. A reloaded page says which review is still running.
+- Findings from different skills that describe one problem are merged, and comments are shorter. Issue, recommendation and evidence stay in the app.
+- Progress is checked every 5 seconds, with retries when Claude limits calls. Bridge errors show as sentences instead of raw JSON.
+- The page asks you to allow the new cancel tool once.
+
+## [1.2.2]
+
+- Fixed the approval dialog that reappeared every two seconds while a review ran: the bridge now tells Claude which tools only read (status, config, skills, merge request lookup, review plan, review progress). Starting a review, saving and posting still ask. Not yet confirmed in Claude Desktop.
+
 ## [1.2.1]
 
 - Fixed "Slack could not be read": the page listed channels with a search call Slack rejects without search words. It now lists the channels you belong to, public and private.

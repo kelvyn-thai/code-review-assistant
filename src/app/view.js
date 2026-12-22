@@ -1,4 +1,4 @@
-import { REVIEW_STATUS, REPO_URL, COMMENT_MAX, groupFindings, fileLabel, findingName, mrLabel, commentProblem, commentProblems, isPosted, failureText, accountLine, postableIds, dropNote, isSafeLink, statusOf } from './state.js';
+import { REVIEW_STATUS, REPO_URL, COMMENT_MAX, groupFindings, fileLabel, findingName, elapsedLabel, mrLabel, commentProblem, commentProblems, isPosted, failureText, accountLine, postableIds, dropNote, isSafeLink, statusOf } from './state.js';
 
 let doc = globalThis.document;
 export const useDocument = (d) => { doc = d; };
@@ -29,7 +29,7 @@ const chip = (text, cls, title) => h('span', { class: `chip ${cls}`, title }, te
 const STATE_LABEL = { opened: 'Opened', merged: 'Merged', closed: 'Closed' };
 const SEVERITY_MARK = { Critical: '!!', Major: '!', Minor: '–', Suggestion: '+' };
 
-const STAGE_LABEL = { starting: 'Starting', diff: 'Reading the merge request', review: 'Running review skills', validate: 'Checking findings against the diff', humanize: 'Polishing comments' };
+const STAGE_LABEL = { starting: 'Starting', diff: 'Reading the merge request', review: 'Running review skills', validate: 'Checking findings against the diff', humanize: 'Merging findings and writing comments', cancelling: 'Cancelling' };
 
 export const stageLabel = (stage) => {
   const known = STAGE_LABEL[stage];
@@ -37,6 +37,8 @@ export const stageLabel = (stage) => {
   const s = String(stage || 'running').replace(/[_-]+/g, ' ').trim();
   return `${s.charAt(0).toUpperCase()}${s.slice(1)}…`;
 };
+
+export const progressText = (session) => `${stageLabel(session.stage)}${session.detail ? ` ${session.detail}` : ''}`;
 
 export function renderBanner(root, notices, handlers) {
   root.hidden = notices.length === 0;
@@ -102,7 +104,9 @@ function findingItem(f, session, handlers, ui, refs) {
       h('p', {}, h('strong', { text: 'Issue: ' }), f.issue || 'Not provided.'),
       h('p', {}, h('strong', { text: 'Recommendation: ' }), f.recommendation || 'Not provided.'),
       h('p', { class: 'small' }, h('strong', { text: 'Evidence:' })),
-      h('pre', { text: f.evidence || 'No evidence text.' })),
+      h('pre', { text: f.evidence || 'No evidence text.' }),
+      f.related?.length ? h('p', { class: 'small muted', text: `Merged with ${f.related.length} similar ${f.related.length === 1 ? 'finding' : 'findings'}:` }) : null,
+      f.related?.length ? h('ul', { class: 'plain small muted' }, f.related.map((r) => h('li', {}, `${r.severity}, line ${r.line}, ${r.skill || 'unknown skill'}: ${r.issue} ${r.recommendation}`))) : null),
   );
 }
 
@@ -145,8 +149,13 @@ export function renderDetail(root, ctx, handlers) {
   const runNote = reason ? h('p', { id: 'run-reason', class: 'muted small', text: `Run review is unavailable: ${reason}` }) : null;
   const account_ = who ? h('p', { class: who.ok ? 'muted small' : 'banner warn', id: 'claude-account', text: who.text }) : null;
 
-  refs.stage = h('span', { text: stageLabel(session.stage) });
-  const progress = running ? h('p', { class: 'progress', role: 'status', tabindex: '-1', 'data-focus-fallback': '' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), refs.stage) : null;
+  refs.stage = h('span', { text: progressText(session) });
+  refs.elapsed = h('span', { class: 'muted small', 'aria-hidden': 'true', text: session.startedAt ? elapsedLabel(Date.now() - session.startedAt) : '' });
+  const progress = running ? h('div', { class: 'progress' },
+    h('span', { class: 'spinner', 'aria-hidden': 'true' }),
+    h('span', { role: 'status', tabindex: '-1', 'data-focus-fallback': '' }, refs.stage),
+    refs.elapsed,
+    session.jobId ? h('button', { type: 'button', class: 'btn', 'data-focus': 'cancel', disabled: session.stage === 'cancelling', on: { click: handlers.onCancel } }, 'Cancel review') : null) : null;
   const error = session.error ? h('div', { class: 'banner error', role: 'alert', tabindex: '-1', 'data-focus-fallback': '', 'data-outcome': '' },
     h('strong', { text: session.error.kind === 'head_changed' ? 'Merge request changed' : 'Review problem' }),
     h('p', { text: session.error.message }),

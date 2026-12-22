@@ -4,7 +4,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { assertSafeGlabArgv, HOST, makeEnv, skillFile, startServer } from './fixtures/bridge/harness.mjs';
 
-const CONTRACT_TOOLS = ['bridge_status', 'get_config', 'save_config', 'resolve_mrs', 'discover_skills', 'plan_review', 'review_start', 'review_status', 'save_draft', 'post_draft'];
+const CONTRACT_TOOLS = ['bridge_status', 'get_config', 'save_config', 'resolve_mrs', 'discover_skills', 'plan_review', 'review_start', 'review_status', 'review_cancel', 'save_draft', 'post_draft'];
 
 describe('bridge MCP protocol', () => {
   let env;
@@ -32,6 +32,15 @@ describe('bridge MCP protocol', () => {
     for (const t of tools) {
       assert.doesNotMatch(t.name, /shell|exec|run|bash|command|approve|merge/);
       assert.equal(t.inputSchema.type, 'object');
+    }
+  });
+
+  it('marks only the tools that change nothing as read-only', async () => {
+    const { tools } = (await server.rpc('tools/list')).result;
+    const readOnly = tools.filter((t) => t.annotations.readOnlyHint === true).map((t) => t.name).sort();
+    assert.deepEqual(readOnly, ['bridge_status', 'discover_skills', 'get_config', 'plan_review', 'resolve_mrs', 'review_status']);
+    for (const name of ['save_config', 'review_start', 'save_draft', 'post_draft']) {
+      assert.deepEqual(tools.find((t) => t.name === name).annotations, { readOnlyHint: false }, name);
     }
   });
 

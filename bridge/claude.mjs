@@ -33,7 +33,7 @@ export function createClaude({ bin = process.env.CRA_CLAUDE_BIN || 'claude', loc
     }
   }
 
-  async function run({ prompt, schema, tools, skills: wanted, repoDir, runDir, budgetUsd, timeoutMs }) {
+  async function run({ prompt, schema, tools, skills: wanted, repoDir, runDir, budgetUsd, timeoutMs, signal }) {
     // repoDir holds untrusted MR files and is only readable. runDir is the empty, bridge-owned cwd: it receives a copy of
     // only the skills this run needs and is the sole project source, so no user rules, hooks, skills or MR file can load.
     const root = realpathSync(repoDir);
@@ -53,7 +53,7 @@ export function createClaude({ bin = process.env.CRA_CLAUDE_BIN || 'claude', loc
         '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
         '--tools', tools.join(','), '--permission-mode', 'dontAsk', '--disallowedTools', ...denied, '--allowedTools', ...allowed,
         '--setting-sources', 'project', '--settings', '{"disableAllHooks":true}', '--max-budget-usd', String(budgetUsd), '--json-schema', JSON.stringify(schema), '--append-system-prompt', SYSTEM_RULES];
-      const r = await runProcess(bin, args, { input: prompt, cwd, timeoutMs });
+      const r = await runProcess(bin, args, { input: prompt, cwd, timeoutMs, signal });
       if (r.timedOut) throw new BridgeError('timeout', 'The review model run timed out');
       if (r.missing) throw new BridgeError('claude_missing', 'claude could not be started');
       return finish(r);

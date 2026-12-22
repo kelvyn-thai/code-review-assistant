@@ -31,7 +31,7 @@ export function serve(tools, { name, version }, { input = process.stdin, output 
     }
     if (method === 'ping') return send({ id, result: {} });
     if (method === 'tools/list') {
-      return send({ id, result: { tools: Object.entries(tools).map(([n, t]) => ({ name: n, description: t.description, inputSchema: t.inputSchema })) } });
+      return send({ id, result: { tools: Object.entries(tools).map(([n, t]) => ({ name: n, description: t.description, annotations: t.annotations, inputSchema: t.inputSchema })) } });
     }
     if (method === 'tools/call') return send({ id, ...(await callTool(params)) });
     send({ id, error: { code: -32601, message: 'Method not found' } });
