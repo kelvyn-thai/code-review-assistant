@@ -25,6 +25,8 @@ test('keeps valid values and drops unknown keys', () => {
     extraSkills: ['review-codes-comments'],
     maxDiffKb: 300,
     reviewBudgetUsd: 2.5,
+    followUpEnabled: false,
+    followUpTemplate: 'Thanks @{{author_username}}',
     surprise: true,
   });
   assert.deepEqual(c, {
@@ -35,6 +37,8 @@ test('keeps valid values and drops unknown keys', () => {
     extraSkills: ['review-codes-comments'],
     maxDiffKb: 300,
     reviewBudgetUsd: 2.5,
+    followUpEnabled: false,
+    followUpTemplate: 'Thanks @{{author_username}}',
   });
 });
 

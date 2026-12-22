@@ -48,6 +48,7 @@ test('Retry post asks for confirmation again instead of posting straight away', 
   button(el('detail'), 'Run review').fire('click');
   await until(() => el('detail').textContent.includes('Review draft'), 20000);
 
+  for (const box of el('detail').find((n) => n.tag === 'input' && /^Include (Major|Minor)/.test(n.attrs['aria-label'] ?? ''))) { box.checked = true; box.fire('change'); }
   button(el('detail'), 'Post 2 comments').fire('click');
   button(el('confirm-dialog'), 'Post 2 comments').fire('click');
   await until(() => el('detail').textContent.includes('Posting problem'));

@@ -93,7 +93,12 @@ summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:
 .findings{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .finding{border:1px solid var(--line);border-radius:var(--r);padding:8px;display:grid;gap:6px}
 .finding-head{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-.finding-head input{width:20px;height:20px}
+.finding-head input,.select-all input{width:20px;height:20px}
+.finding-head .btn{margin-left:auto}
+.finding-body{display:grid;gap:6px}
+.finding-body[hidden]{display:none}
+.follow-up{margin:0;padding:6px 10px;border-left:3px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}
+.select-all{display:inline-flex;align-items:center;gap:6px}
 .comment{min-height:96px}
 .comment[aria-invalid=true]{border-color:#b3261e;border-width:2px}
 .field-note{margin:0;color:var(--muted)}.field-note.invalid{color:#b3261e;font-weight:600}

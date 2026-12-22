@@ -1,3 +1,4 @@
+import { renderFollowUp } from '../core/follow-up.js';
 import { neutralizeQuickActions } from '../core/post.js';
 
 export const REVIEW_STATUS = {
@@ -22,7 +23,7 @@ export const RANGE_PRESETS = [
   { value: 'custom', label: 'Custom' },
 ];
 
-export const newSession = () => ({ phase: 'idle', stage: '', draft: null, selected: new Set(), results: new Map(), error: null, postError: null, planned: null, outcome: null, baseline: null });
+export const newSession = () => ({ phase: 'idle', stage: '', draft: null, selected: new Set(), results: new Map(), error: null, postError: null, planned: null, outcome: null, baseline: null, followUpSent: false });
 
 export const statusOf = (session) => {
   switch (session?.phase) {
@@ -53,11 +54,14 @@ export const groupFindings = (findings) => ({
   suggestions: findings.filter((f) => f.severity === 'Suggestion'),
 });
 
-export const initialSelection = (findings) => new Set(findings.filter((f) => f.included !== false && f.severity !== 'Suggestion').map((f) => f.id));
-
 export const isPosted = (session, id) => session.results.get(id)?.status === 'posted' || session.results.get(id)?.status === 'skipped_duplicate';
 
 export const postableIds = (session) => (session.draft?.findings ?? []).filter((f) => session.selected.has(f.id) && !isPosted(session, f.id)).map((f) => f.id);
+
+export const openFindings = (session) => (session.draft?.findings ?? []).filter((f) => !isPosted(session, f.id));
+
+// Posted comments keep their tick: they are locked and no longer count as selected.
+export const selectAll = (session, on) => new Set([...[...session.selected].filter((id) => isPosted(session, id)), ...(on ? openFindings(session).map((f) => f.id) : [])]);
 
 export function postSummary(session) {
   const ids = new Set(postableIds(session));
@@ -91,11 +95,12 @@ export const mrLabel = (mr) => {
 export const hasUnpostedWork = (session) => {
   if (!['draft', 'partial', 'posted'].includes(session?.phase) || !session.draft) return false;
   const base = session.baseline;
-  return postableIds(session).length > 0 || (session.draft.findings ?? []).some((f) => base && base.get(f.id) !== f.comment);
+  // Nothing is ticked by default, so a draft counts as work while any comment is still unposted.
+  return openFindings(session).length > 0 || (session.draft.findings ?? []).some((f) => base && base.get(f.id) !== f.comment);
 };
 
 export function describeSave(sent, got) {
-  const fields = [['gitlabHost', 'GitLab host'], ['defaultProfile', 'default profile'], ['defaultRange', 'default range'], ['excludedSkills', 'excluded skills'], ['extraSkills', 'extra skills']];
+  const fields = [['gitlabHost', 'GitLab host'], ['defaultProfile', 'default profile'], ['defaultRange', 'default range'], ['excludedSkills', 'excluded skills'], ['extraSkills', 'extra skills'], ['followUpEnabled', 'follow-up messages'], ['followUpTemplate', 'follow-up template']];
   const show = (v) => (Array.isArray(v) ? v.join(', ') : String(v ?? ''));
   const changed = fields.filter(([k]) => show(sent[k]) !== show(got?.[k]));
   if (!changed.length) return { ok: true, text: `Saved. GitLab host is ${got?.gitlabHost || 'not set'}.` };
@@ -118,6 +123,16 @@ export function describePostError(e, step) {
   if (base.kind === 'head_changed' || base.kind === 'bridge_offline') return { ...base, step };
   const lead = step === 'save' || NOTHING_POSTED.has(base.code) ? `${step === 'save' ? 'Your edits could not be saved to the bridge. ' : ''}Nothing was posted.` : 'Posting did not finish, so some comments may or may not be on GitLab.';
   return { kind: 'post_error', code: base.code, step, message: `${lead} Your draft and edits are kept here.`, detail: base.message };
+}
+
+// The follow-up note as it will read on GitLab, or '' when none will be sent with this post.
+export const followUpText = (config, mr, session) => (config?.followUpEnabled && !session?.followUpSent && mr?.author ? renderFollowUp(config.followUpTemplate, mr.author) : '');
+
+// A sentence for the outcome line, or ''.
+export function followUpNote(session, followUp) {
+  if (followUp?.status === 'posted' || followUp?.status === 'already_sent') session.followUpSent = true;
+  if (followUp?.status === 'posted') return ` Follow-up message posted, mentioning @${followUp.author}.`;
+  return followUp?.status === 'failed' ? ' The follow-up message was not posted; it is tried again the next time you post a comment on this commit.' : '';
 }
 
 export function applyPostResults(session, results) {

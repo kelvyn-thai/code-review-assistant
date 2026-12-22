@@ -1,4 +1,5 @@
-import { REVIEW_STATUS, REPO_URL, COMMENT_MAX, groupFindings, fileLabel, findingName, elapsedLabel, mrLabel, commentProblem, commentProblems, isPosted, failureText, accountLine, postableIds, dropNote, isSafeLink, statusOf } from './state.js';
+import { DEFAULT_FOLLOW_UP, FOLLOW_UP_MAX } from '../core/follow-up.js';
+import { REVIEW_STATUS, REPO_URL, COMMENT_MAX, groupFindings, fileLabel, findingName, elapsedLabel, mrLabel, commentProblem, commentProblems, isPosted, openFindings, failureText, accountLine, postableIds, dropNote, isSafeLink, statusOf } from './state.js';
 
 let doc = globalThis.document;
 export const useDocument = (d) => { doc = d; };
@@ -81,19 +82,33 @@ function findingItem(f, session, handlers, ui, refs) {
   const noteId = `note-${f.id}`;
   const note = h('p', { class: 'field-note small', id: noteId });
   const text = h('textarea', { class: 'comment', rows: 4, 'data-focus': `comment-${f.id}`, 'aria-label': `Comment for ${name}`, 'aria-describedby': noteId, value: f.comment ?? '', readOnly: locked, on: { input: (e) => handlers.onEdit(f.id, e.target.value), change: () => handlers.onCommit?.() } });
+  const body = h('div', { class: 'finding-body', hidden: ui.collapsed.has(f.id) });
+  const fold = h('button', { type: 'button', class: 'btn small', 'data-focus': `fold-${f.id}`, 'aria-label': `Details for ${name}`, on: { click: () => setFolded(!body.hidden) } });
+  const setFolded = (on) => {
+    body.hidden = on;
+    fold.textContent = on ? 'Expand' : 'Collapse';
+    fold.setAttribute('aria-expanded', String(!on));
+    if (on) ui.collapsed.add(f.id); else ui.collapsed.delete(f.id);
+  };
+  setFolded(ui.collapsed.has(f.id));
   refs.marks.push(() => {
     const problem = session.selected.has(f.id) && !locked ? commentProblem(f.comment) : '';
+    // A problem blocks posting, so it must not stay hidden inside a collapsed card.
+    if (problem && body.hidden) setFolded(false);
     const len = (f.comment ?? '').trim().length;
     note.textContent = problem || `${len} of ${COMMENT_MAX} characters`;
     note.className = `field-note small${problem ? ' invalid' : ''}`;
     if (problem) text.setAttribute('aria-invalid', 'true'); else text.removeAttribute?.('aria-invalid');
   });
-  return h('li', { class: 'finding' },
+  const item = h('li', { class: 'finding' },
     h('div', { class: 'finding-head' },
       h('input', { type: 'checkbox', checked: session.selected.has(f.id), disabled: locked, 'aria-label': `Include ${name}`, 'data-focus': `finding-${f.id}`, on: { change: (e) => handlers.onToggle(f.id, e.target.checked) } }),
       chip(`${SEVERITY_MARK[f.severity] ?? ''} ${f.severity}`.trim(), `sev-${String(f.severity).toLowerCase()}`),
       chip(label, 'loc mono'),
-      result ? resultChip(result) : null),
+      result ? resultChip(result) : null,
+      fold),
+    body);
+  body.append(...[
     text,
     note,
     f.possiblyCommented ? h('p', { class: 'field-note small', text: 'Someone may already have commented on this. Check the merge request before posting.' }) : null,
@@ -107,7 +122,8 @@ function findingItem(f, session, handlers, ui, refs) {
       h('pre', { text: f.evidence || 'No evidence text.' }),
       f.related?.length ? h('p', { class: 'small muted', text: `Merged with ${f.related.length} similar ${f.related.length === 1 ? 'finding' : 'findings'}:` }) : null,
       f.related?.length ? h('ul', { class: 'plain small muted' }, f.related.map((r) => h('li', {}, `${r.severity}, line ${r.line}, ${r.skill || 'unknown skill'}: ${r.issue} ${r.recommendation}`))) : null),
-  );
+  ].filter(Boolean));
+  return item;
 }
 
 const resultChip = (r) => {
@@ -179,6 +195,8 @@ export function renderDetail(root, ctx, handlers) {
 function renderDraft(session, handlers, ui, refs) {
   const { main, suggestions } = groupFindings(session.draft.findings);
   refs.marks = [];
+  ui.collapsed ??= new Set();
+  refs.all = h('input', { type: 'checkbox', 'data-focus': 'select-all', on: { change: (e) => handlers.onToggleAll?.(e.target.checked) } });
   const note = dropNote(session.draft);
   const limits = session.draft.limitations ?? [];
   refs.ready = h('span', { class: 'count', role: 'status' });
@@ -186,7 +204,7 @@ function renderDraft(session, handlers, ui, refs) {
   refs.copyMsg = h('span', { class: 'muted small', role: 'status' });
   const outcome = session.outcome;
   return h('section', { class: 'draft', 'aria-labelledby': 'draft-h' },
-    h('div', { class: 'draft-head' }, h('h3', { id: 'draft-h', tabindex: '-1', 'data-focus-fallback': '', text: 'Review draft' }), refs.ready),
+    h('div', { class: 'draft-head' }, h('h3', { id: 'draft-h', tabindex: '-1', 'data-focus-fallback': '', text: 'Review draft' }), h('label', { class: 'select-all' }, refs.all, ' Select all'), refs.ready),
     outcome ? h('p', { class: `banner ${outcome.tone}`, role: 'status', tabindex: '-1', 'data-outcome': '', text: outcome.text }) : null,
     note ? h('p', { class: 'muted', text: note }) : null,
     limits.map((l) => h('p', { class: 'muted', text: l })),
@@ -203,21 +221,28 @@ export function updateCounts(refs, session) {
   if (!refs.ready) return;
   refs.marks.forEach((fn) => fn());
   const n = postableIds(session).length;
-  refs.ready.textContent = `${n} ${n === 1 ? 'comment' : 'comments'} ready`;
+  const open = openFindings(session).length;
+  refs.all.checked = open > 0 && n === open;
+  refs.all.indeterminate = n > 0 && n < open;
+  refs.all.disabled = open === 0;
+  refs.ready.textContent = `${n} of ${open} ${open === 1 ? 'comment' : 'comments'} selected`;
   refs.post.textContent = `Post ${n} ${n === 1 ? 'comment' : 'comments'}`;
   refs.post.disabled = n === 0 || session.posting || Boolean(session.error) || session.postError?.kind === 'head_changed' || commentProblems(session).length > 0;
 }
 
-export function renderConfirm(dialog, { mr, summary }, handlers) {
+export function renderConfirm(dialog, { mr, summary, followUp = '' }, handlers) {
   const { count, inline, mrLevel } = summary;
-  dialog.replaceChildren(
+  dialog.replaceChildren(...[
     h('h2', { id: 'confirm-h', text: 'Post comments to GitLab?' }),
     h('p', {}, `Post ${count} ${count === 1 ? 'comment' : 'comments'} to `, h('strong', { text: `${mr.projectPath} !${mr.iid}` }), ` “${mr.title}”.`),
     h('p', { text: `${inline} inline on code, ${mrLevel} as merge request comments.` }),
+    followUp ? h('p', { text: `Then 1 follow-up comment that notifies @${mr.author}:` }) : null,
+    followUp ? h('blockquote', { class: 'follow-up', text: followUp }) : null,
     h('p', { class: 'muted', text: 'This only adds comments. Nothing is approved or merged.' }),
     h('div', { class: 'actions' },
       h('button', { type: 'button', class: 'btn', on: { click: handlers.onCancel } }, 'Cancel'),
-      h('button', { type: 'button', class: 'btn primary', on: { click: handlers.onConfirm } }, `Post ${count} ${count === 1 ? 'comment' : 'comments'}`)));
+      h('button', { type: 'button', class: 'btn primary', on: { click: handlers.onConfirm } }, `Post ${count} ${count === 1 ? 'comment' : 'comments'}`)),
+  ].filter(Boolean));
 }
 
 export function renderAsk(dialog, { title, text, confirm }, handlers) {
@@ -245,6 +270,8 @@ export function renderSettings(dialog, { status, offline, config, profiles, rang
     range: h('select', { id: 'set-range' }, ranges.filter((r) => r.value !== 'custom').map((r) => h('option', { value: r.value, selected: r.value === (config?.defaultRange ?? '3d') }, r.label))),
     excluded: h('input', { id: 'set-excluded', type: 'text', value: (config?.excludedSkills ?? []).join(', '), autocomplete: 'off' }),
     extras: reviewSkills.map((k) => h('input', { type: 'checkbox', value: k.name, checked: (config?.extraSkills ?? []).includes(k.name), 'aria-label': `Always add ${k.name}` })),
+    followUp: h('input', { id: 'set-follow-up', type: 'checkbox', checked: config?.followUpEnabled !== false }),
+    template: h('textarea', { id: 'set-template', class: 'comment', rows: 3, maxlength: FOLLOW_UP_MAX, value: config?.followUpTemplate || DEFAULT_FOLLOW_UP }),
   };
   dialog.replaceChildren(
     h('h2', { id: 'settings-h', text: 'Settings' }),
@@ -257,6 +284,9 @@ export function renderSettings(dialog, { status, offline, config, profiles, rang
       h('fieldset', { class: 'extras' }, h('legend', { text: 'Extra review skills' }),
         reviewSkills.length ? h('ul', { class: 'plain nolist' }, reviewSkills.map((k, i) => h('li', {}, h('label', { class: 'check' }, refs.extras[i], ` ${k.name}`)))) : h('p', { class: 'muted small', text: offline ? 'Reopen Settings when the bridge is online.' : 'No review skills found on this machine.' }),
         h('p', { class: 'muted small', text: 'Ticked skills run on every review, in addition to the ones the page picks.' })),
+      h('fieldset', { class: 'extras' }, h('legend', { text: 'Follow-up message' }),
+        h('label', { class: 'check' }, refs.followUp, ' After posting review comments, post one comment that mentions the merge request author'),
+        field('set-template', 'Message', refs.template, 'Use {{author_username}} for the author. Leave it empty to go back to the default message.')),
       h('p', { id: 'settings-msg', class: 'muted', role: 'status' }),
       h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', on: { click: handlers.onClose } }, 'Close'), h('button', { type: 'submit', class: 'btn primary', disabled: offline }, 'Save settings'))),
     h('h3', { text: 'Preferences' }),

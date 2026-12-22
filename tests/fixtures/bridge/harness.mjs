@@ -57,7 +57,7 @@ export function skillFile(home, root, name, description = `Synthetic ${name}`) {
   fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\nBody\n`);
 }
 
-export function makeEnv({ config = { gitlabHost: HOST }, skills = true } = {}) {
+export function makeEnv({ config = { gitlabHost: HOST, followUpEnabled: false }, skills = true } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cra-test-'));
   const fake = path.join(root, 'fake');
   const home = path.join(root, 'home');

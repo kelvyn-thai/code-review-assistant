@@ -1,5 +1,5 @@
 // Demo runtime: fakes window.claude with SYNTHETIC data so the page runs in a plain browser.
-// Scenarios via URL hash or query: #docs-only, #offline, #slack-missing, #slack-unverified, #head-changed, #partial-failure, #review-error, #post-error.
+// Scenarios via URL hash or query: #docs-only, #offline, #slack-missing, #slack-unverified, #head-changed, #follow-up-failure, #partial-failure, #review-error, #post-error.
 // Never talks to a connector, to GitLab or to Claude.
 (() => {
   const scenario = (location.hash.slice(1) || new URLSearchParams(location.search).get('scenario') || '').toLowerCase();
@@ -8,7 +8,7 @@
   const HOST = 'gitlab.example.com';
   const BASE = 'https://gitlab.example.com';
   const MRS = {
-    1537: { projectPath: 'acme/dashboard', title: 'Exclude tooling from test discovery', author: 'Dana Reyes', assignees: ['Sam Okoye'], sourceBranch: 'chore/exclude-tooling-tests', targetBranch: 'main' },
+    1537: { projectPath: 'acme/dashboard', title: 'Exclude tooling from test discovery', author: 'dana.reyes', assignees: ['Sam Okoye'], sourceBranch: 'chore/exclude-tooling-tests', targetBranch: 'main' },
     1538: { projectPath: 'acme/dashboard', title: 'Refine CI configuration', author: 'Sam Okoye', assignees: ['Dana Reyes'], sourceBranch: 'ci/refine-pipeline', targetBranch: 'main' },
     624: { projectPath: 'acme/portal', title: 'Fix empty state', author: 'Lee Tran', assignees: ['Sam Okoye', 'Lee Tran'], sourceBranch: 'fix/empty-state', targetBranch: 'develop' },
     9999: { projectPath: 'acme/design-system-components-library', title: 'Refactor the extremely long named customer onboarding workflow validation module so that every optional field supports pagination', author: 'Alexandria-Montgomery Featherstone-Haugh', assignees: [], sourceBranch: 'feature/a-really-long-branch-name-that-keeps-going-and-going-for-layout-checks', targetBranch: 'main' },
@@ -17,7 +17,8 @@
   let polls = 0;
   let cancelled = false;
   let postCalls = 0;
-  let config = { gitlabHost: HOST, defaultProfile: 'frontend', defaultRange: '3d', excludedSkills: [], extraSkills: [], maxDiffKb: 200, reviewBudgetUsd: 1 };
+  let followUpDone = false;
+  let config = { gitlabHost: HOST, defaultProfile: 'frontend', defaultRange: '3d', excludedSkills: [], extraSkills: [], maxDiffKb: 200, reviewBudgetUsd: 1, followUpEnabled: true, followUpTemplate: "Hi @{{author_username}}, I've left some feedback for your consideration. Kindly review it when you have a chance. Thank you for your contribution!" };
 
   const channels = [
     { id: 'C0123456789', name: 'team-reviews' },
@@ -83,7 +84,11 @@
         if (scenario === 'partial-failure' && postCalls === 1) return i === 0 ? { findingId: id, status: 'posted', mode: 'inline' } : i === 1 ? { findingId: id, status: 'failed', mode: 'inline', error: 'post_failed' } : { findingId: id, status: 'skipped_duplicate', mode: 'mr_note' };
         return { findingId: id, status: 'posted', mode: id === 'f3' ? 'mr_note' : 'inline' };
       });
-      return ok({ results, summary: `${results.length} processed` });
+      const sent = results.some((r) => r.status === 'posted');
+      const followUp = !config.followUpEnabled ? { status: 'disabled' } : followUpDone ? { status: 'already_sent' } : !sent ? { status: 'not_needed' }
+        : scenario === 'follow-up-failure' && postCalls === 1 ? { status: 'failed' } : { status: 'posted', author: 'dana.reyes' };
+      followUpDone ||= followUp.status === 'posted';
+      return ok({ results, summary: `${results.length} processed`, followUp });
     },
   };
 

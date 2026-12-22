@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { useDocument, preserveFocus, focusOutcome, stageLabel, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, renderBanner, updateCounts, h } from '../src/app/view.js';
-import { newSession, initialSelection, REPO_URL } from '../src/app/state.js';
+import { newSession, followUpText, followUpNote, REPO_URL } from '../src/app/state.js';
 
 // Minimal DOM double: enough to run the real render functions without a browser or a new dependency.
 class Node {
@@ -28,7 +28,7 @@ const draftSession = () => {
   const s = newSession();
   s.phase = 'draft';
   s.draft = { draftId: 'd', headSha: 'h', findings, dropped: [{ reason: 'unrelated to the diff', count: 1 }], duplicatesSkipped: 0 };
-  s.selected = initialSelection(findings);
+  s.selected = new Set(['f1']);
   return s;
 };
 const noop = () => {};
@@ -64,7 +64,7 @@ test('detail draft shows count, severity, location chips, collapsed suggestions,
   const s = draftSession();
   const refs = renderDetail(root, { mr, session: s, profiles, profile: 'frontend', ui: {} }, handlers);
   const text = root.textContent;
-  for (const part of ['Review draft', '1 comment ready', 'Post 1 comment', 'Major', 'src/config.ts:28', 'Suggestions (1)', 'MR comment', 'Left out: 1 unrelated to the diff.', 'Confirm before posting', 'Copy comments', 'Run review again']) assert.ok(text.includes(part), part);
+  for (const part of ['Review draft', '1 of 2 comments selected', 'Select all', 'Post 1 comment', 'Major', 'src/config.ts:28', 'Suggestions (1)', 'MR comment', 'Left out: 1 unrelated to the diff.', 'Confirm before posting', 'Copy comments', 'Run review again']) assert.ok(text.includes(part), part);
   const area = root.find((n) => n.tag === 'textarea')[0];
   assert.equal(area.value, 'Fix <b>this</b>');
   assert.equal(root.find((n) => n.tag === 'b').length, 0);
@@ -72,7 +72,64 @@ test('detail draft shows count, severity, location chips, collapsed suggestions,
   s.selected.clear();
   updateCounts(refs, s);
   assert.equal(refs.post.disabled, true);
-  assert.equal(refs.ready.textContent, '0 comments ready');
+  assert.equal(refs.ready.textContent, '0 of 2 comments selected');
+});
+
+test('the master checkbox is unchecked, indeterminate or checked to match the ticked comments', () => {
+  const root = new Node('section');
+  const s = draftSession();
+  const asked = [];
+  const refs = renderDetail(root, { mr, session: s, profiles, profile: 'frontend', ui: {} }, { ...handlers, onToggleAll: (on) => asked.push(on) });
+  const state = () => [refs.all.checked, refs.all.indeterminate, refs.all.disabled, refs.post.disabled];
+  assert.deepEqual(state(), [false, true, false, false]);
+  s.selected = new Set(['f1', 'f2']);
+  updateCounts(refs, s);
+  assert.deepEqual(state(), [true, false, false, false]);
+  assert.equal(refs.ready.textContent, '2 of 2 comments selected');
+  s.selected.clear();
+  updateCounts(refs, s);
+  assert.deepEqual(state(), [false, false, false, true]);
+  refs.all.checked = true;
+  refs.all.handlers.change[0]({ target: refs.all });
+  assert.deepEqual(asked, [true]);
+  s.results.set('f1', { findingId: 'f1', status: 'posted' });
+  s.results.set('f2', { findingId: 'f2', status: 'posted' });
+  updateCounts(refs, s);
+  assert.deepEqual([refs.all.disabled, refs.ready.textContent], [true, '0 of 0 comments selected']);
+});
+
+test('a comment card collapses to its checkbox, severity and location, and keeps edits, ticks and its state across a redraw', () => {
+  const root = new Node('section');
+  const s = draftSession();
+  s.draft = { ...s.draft, findings: findings.map((f) => ({ ...f })) };
+  const ui = {};
+  const draw = () => renderDetail(root, { mr, session: s, profiles, profile: 'frontend', ui }, { ...handlers, onEdit: (id, text) => { s.draft.findings.find((f) => f.id === id).comment = text; } });
+  let refs = draw();
+  const card = () => root.find((n) => n.className === 'finding')[0];
+  const fold = () => card().find((n) => n.tag === 'button' && n.attrs['aria-label']?.startsWith('Details for'))[0];
+  const body = () => card().find((n) => n.className === 'finding-body')[0];
+  const area = () => card().find((n) => n.tag === 'textarea')[0];
+  assert.deepEqual([fold().textContent, fold().attrs['aria-expanded'], Boolean(body().hidden)], ['Collapse', 'true', false]);
+  for (const part of ['Fix <b>this</b>', 'Glob matches tooling', 'Exclude tools', 'ev1']) assert.ok(`${area().value}${body().textContent}`.includes(part), part);
+
+  area().value = 'edited text';
+  area().handlers.input[0]({ target: area() });
+  fold().click();
+  assert.deepEqual([fold().textContent, fold().attrs['aria-expanded'], body().hidden], ['Expand', 'false', true]);
+  const head = card().find((n) => n.className === 'finding-head')[0];
+  assert.equal(head.find((n) => n === body()).length, 0);
+  assert.equal(head.find((n) => n.tag === 'input')[0].checked, true);
+  assert.ok(head.textContent.includes('Major') && head.textContent.includes('src/config.ts:28'));
+
+  refs = draw();
+  assert.deepEqual([body().hidden, area().value, s.selected.has('f1')], [true, 'edited text', true]);
+  fold().click();
+  assert.deepEqual([body().hidden, area().value], [false, 'edited text']);
+
+  fold().click();
+  s.draft.findings[0].comment = '   ';
+  updateCounts(refs, s);
+  assert.deepEqual([body().hidden, refs.post.disabled], [false, true]);
 });
 
 test('posted findings are locked and show per-comment results', () => {
@@ -112,6 +169,41 @@ test('confirm dialog names the MR, the count and split, and says nothing is appr
   const dialog = new Node('dialog');
   renderConfirm(dialog, { mr, summary: { count: 3, inline: 2, mrLevel: 1 } }, handlers);
   for (const part of ['acme/dashboard !1537', 'Exclude tooling', '2 inline on code, 1 as merge request comments', 'Nothing is approved or merged', 'Post 3 comments', 'Cancel']) assert.ok(dialog.textContent.includes(part), part);
+});
+
+test('the confirmation shows the follow-up message with the real author, and leaves it out when off or already sent', () => {
+  const dialog = new Node('dialog');
+  const author = { ...mr, author: 'dana.reyes' };
+  const on = { followUpEnabled: true, followUpTemplate: 'Thanks @{{author_username}}' };
+  const text = followUpText(on, author, newSession());
+  assert.equal(text, 'Thanks @dana.reyes');
+  renderConfirm(dialog, { mr: author, summary: { count: 3, inline: 2, mrLevel: 1 }, followUp: text }, handlers);
+  assert.ok(dialog.textContent.includes('Then 1 follow-up comment that notifies @dana.reyes:Thanks @dana.reyes'));
+  assert.equal(dialog.children.includes(null), false);
+
+  assert.equal(followUpText({ ...on, followUpEnabled: false }, author, newSession()), '');
+  assert.equal(followUpText(on, author, { ...newSession(), followUpSent: true }), '');
+  renderConfirm(dialog, { mr: author, summary: { count: 3, inline: 2, mrLevel: 1 }, followUp: '' }, handlers);
+  assert.equal(dialog.textContent.includes('follow-up'), false);
+  assert.equal(dialog.children.includes(null), false);
+});
+
+test('the outcome line says whether the follow-up was posted, and stays quiet when there was none', () => {
+  const s = newSession();
+  assert.match(followUpNote(s, { status: 'failed' }), /follow-up message was not posted/);
+  assert.equal(s.followUpSent, false);
+  assert.equal(followUpNote(s, { status: 'posted', author: 'dana.reyes' }), ' Follow-up message posted, mentioning @dana.reyes.');
+  assert.equal(s.followUpSent, true);
+  for (const status of ['disabled', 'not_needed', 'already_sent', undefined]) assert.equal(followUpNote(newSession(), status && { status }), '');
+});
+
+test('settings can turn the follow-up off and edit its message', () => {
+  const settings = new Node('dialog');
+  const refs = renderSettings(settings, { status: null, offline: false, config: { followUpEnabled: false, followUpTemplate: 'Thanks @{{author_username}}' }, profiles, ranges: [{ value: '3d', label: 'Last 3 days' }] }, handlers);
+  assert.deepEqual([Boolean(refs.followUp.checked), refs.template.value], [false, 'Thanks @{{author_username}}']);
+  assert.ok(settings.textContent.includes('{{author_username}}'));
+  const fresh = renderSettings(settings, { status: null, offline: false, config: {}, profiles, ranges: [{ value: '3d', label: 'Last 3 days' }] }, handlers);
+  assert.deepEqual([fresh.followUp.checked, fresh.template.value.startsWith('Hi @{{author_username}}, ')], [true, true]);
 });
 
 test('bridge offline banner shows start steps and a README link', () => {
