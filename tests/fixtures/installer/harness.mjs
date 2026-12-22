@@ -17,7 +17,7 @@ export async function builtRelease() {
   if (built) return built;
   const app = path.join(mkdtempSync(path.join(tmpdir(), 'cra-rel-')), 'app');
   mkdirSync(app, { recursive: true });
-  for (const item of ['package.json', 'LICENSE', 'src', 'scripts', 'bridge', 'installer', 'release']) cpSync(path.join(ROOT, item), path.join(app, item), { recursive: true });
+  for (const item of ['package.json', 'LICENSE', 'src', 'scripts', 'bridge', 'installer', 'skills', 'release']) cpSync(path.join(ROOT, item), path.join(app, item), { recursive: true });
   const pkgPath = path.join(app, 'package.json');
   writeFileSync(pkgPath, JSON.stringify({ ...JSON.parse(readFileSync(pkgPath, 'utf8')), audience: 'private' }));
   execFileSync(process.execPath, [path.join(app, 'scripts/build.mjs')], { stdio: 'pipe' });

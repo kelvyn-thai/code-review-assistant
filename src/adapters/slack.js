@@ -1,23 +1,12 @@
 import { extractMrUrls } from '../core/mr-url.js';
 
-export const SLACK = 'Slack';
 const MAX_PAGES = 5;
 const CHANNEL_ID = /^[CGD][A-Z0-9]{8,}$/;
 
 export const UNVERIFIED = 'unverified_shape';
-export const ARGS_UNKNOWN = 'args_unknown';
 
 const asObject = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 const asText = (v) => (typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v));
-
-export const propertyNames = (schema) => Object.keys(asObject(schema?.properties) ?? {});
-
-export function pickArg(schema, candidates) {
-  const names = propertyNames(schema);
-  return candidates.find((c) => names.includes(c)) ?? null;
-}
-
-export const requiredNames = (schema) => (Array.isArray(schema?.required) ? schema.required : []);
 
 const firstArray = (payload, keys) => {
   if (Array.isArray(payload)) return payload;
@@ -90,46 +79,25 @@ export function mrUrlsFromMessages(messages, { oldest, latest } = {}) {
   return { urls: extractMrUrls(inRange.map((m) => m.text).join('\n')), rangeApplied: messages.every((m) => m.ts != null) };
 }
 
-export function slackClient(call, mcp) {
-  const schemas = new Map();
-  const schemaOf = (tool) => {
-    if (!schemas.has(tool)) schemas.set(tool, Promise.resolve(mcp.describeTool(SLACK, tool)).then((d) => d?.inputSchema ?? null, () => null));
-    return schemas.get(tool);
-  };
-
-  const listChannels = async (query = '') => {
-    const schema = await schemaOf('slack_search_channels');
-    const queryArg = pickArg(schema, ['query', 'q', 'search', 'text', 'name']);
-    const limitArg = pickArg(schema, ['limit', 'count', 'max_results']);
-    if (!schema || requiredNames(schema).some((n) => n !== queryArg && n !== limitArg)) return { state: ARGS_UNKNOWN, channels: [] };
-    const input = { ...(queryArg ? { [queryArg]: query } : {}), ...(limitArg ? { [limitArg]: 100 } : {}) };
-    return parseChannels(await call('Slack', 'slack_search_channels', input));
-  };
+export function slackClient(call) {
+  const listChannels = async (query = '') => parseChannels(await call('Slack', 'slack_search_channels', { ...(query ? { keywords: [query] } : {}), limit: 20 }));
 
   const readMrUrls = async ({ channel, channels = [], range }) => {
-    const schema = await schemaOf('slack_read_channel');
-    const idArg = pickArg(schema, ['channel_id', 'channelId']);
-    const channelArg = idArg ?? pickArg(schema, ['channel', 'channel_name']);
-    if (!schema || !channelArg) return { state: ARGS_UNKNOWN, urls: [] };
     const typed = channel.trim().replace(/^#/, '');
     const match = channels.find((c) => c.id === typed || c.name === typed);
-    const value = idArg ? (CHANNEL_ID.test(typed) ? typed : match?.id) : typed;
+    const value = CHANNEL_ID.test(typed) ? typed : match?.id;
     if (!value) return { state: 'channel_unresolved', urls: [] };
-    const oldestArg = pickArg(schema, ['oldest', 'oldest_ts', 'after', 'start']);
-    const latestArg = pickArg(schema, ['latest', 'latest_ts', 'before', 'end']);
-    const limitArg = pickArg(schema, ['limit', 'count', 'max_results']);
-    const cursorArg = pickArg(schema, ['cursor', 'next_cursor', 'page_token']);
-    const base = { [channelArg]: value, ...(oldestArg ? { [oldestArg]: String(range.oldest) } : {}), ...(latestArg ? { [latestArg]: String(range.latest) } : {}), ...(limitArg ? { [limitArg]: 200 } : {}) };
+    const base = { channel_id: value, oldest: String(range.oldest), latest: String(range.latest), limit: 100 };
 
     const messages = [];
     let cursor = null;
     let truncated = false;
     for (let page = 0; page < MAX_PAGES; page += 1) {
-      const parsed = parseMessages(await call('Slack', 'slack_read_channel', cursor && cursorArg ? { ...base, [cursorArg]: cursor } : base));
+      const parsed = parseMessages(await call('Slack', 'slack_read_channel', cursor ? { ...base, cursor } : base));
       if (parsed.state !== 'ok') return { state: UNVERIFIED, urls: [] };
       messages.push(...parsed.messages);
       cursor = parsed.cursor;
-      if (!cursor || !cursorArg) break;
+      if (!cursor) break;
       truncated = page === MAX_PAGES - 1;
     }
     const bounded = range?.oldest != null || range?.latest != null;

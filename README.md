@@ -21,7 +21,7 @@ A Claude Artifact page is the interface. A small local bridge runs on your machi
 - Node 20 or newer
 - `glab` (the GitLab CLI) signed in to your GitLab host (`glab auth login`)
 - Claude Code (`claude`) signed in to the Claude account you are allowed to use for the code you review
-- The `review-codes-*` skills you want to use, plus `humanizer` and `caveman` for comment polishing (all optional; missing ones are reported). The bridge finds them in `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`), `~/.agents/skills` and `~/.codex/skills` (the first folder wins on a name clash; a symlinked skill folder works, but symlinks nested inside a skill are not copied) and copies only the skills a run needs into that run's own folder
+- Review skills: three come with the app (`skills/`). Add your own `review-codes-*` skills if you like, plus `humanizer` and `caveman` for comment polishing (optional; missing ones are reported). The bridge finds them in `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`), `~/.agents/skills` and `~/.codex/skills` (the first folder wins on a name clash; a symlinked skill folder works, but symlinks nested inside a skill are not copied) and copies only the skills a run needs into that run's own folder
 - A Claude plan that supports Artifacts, the Slack connector and local MCP servers in the Claude desktop app
 
 The installer checks all of this for you. More in [docs/installer.md](docs/installer.md).
@@ -37,6 +37,7 @@ Ask me before you change any existing settings.
 Never show my sign-in details or tokens, never type them for me, and never click Allow for me.
 Do not use sudo. Keep the Artifact private: never share it or make it public.
 Guide me step by step through the sign-ins and the Artifact setup.
+When setup is done, give me the private page link, ask me to open it, and check with me that Settings shows the bridge as connected.
 At the end, give me a status report of what works and what I still need to do.
 ```
 
