@@ -1,7 +1,7 @@
 import { extractMrUrls } from '../core/mr-url.js';
+import { SLACK_CHANNEL as CHANNEL_ID, SLACK_TS, SLACK_USER, slackThread } from '../core/follow-up.js';
 
 const MAX_PAGES = 5;
-const CHANNEL_ID = /^[CGD][A-Z0-9]{8,}$/;
 
 export const UNVERIFIED = 'unverified_shape';
 
@@ -77,21 +77,42 @@ const messageText = (m) => [m?.text, m?.message, m?.body, m?.permalink, ...(Arra
 // already applied oldest/latest, so the range counts as applied.
 const undated = (m) => m.ts == null && m.serverFiltered !== true;
 
+// The detailed transcript: one "=== Message from Name <email> (U…) at … ===" header per message, then a "Message TS:" line.
+const HEAD = /^=== Message from (.+?)(?: <([^<>\s]+@[^<>\s]+)>)? \(([A-Z][A-Z0-9]{2,})\) at .* ===\s*$/;
+
+// One entry per message that carries its own timestamp, so a link can be traced to its thread. Null when the text has none.
+function transcriptMessages(text) {
+  const blocks = [];
+  for (const line of text.split('\n')) {
+    const m = line.match(HEAD);
+    if (m) blocks.push({ poster: { name: m[1].trim(), email: (m[2] ?? '').toLowerCase(), id: m[3] }, lines: [] });
+    else if (blocks.length) blocks[blocks.length - 1].lines.push(line);
+  }
+  const out = blocks.map((b) => ({ ts: null, text: b.lines.join('\n'), serverFiltered: true, threadTs: b.lines.find((l) => l.startsWith('Message TS: '))?.slice(12).trim() ?? '', poster: b.poster }));
+  return out.length && out.every((m) => SLACK_TS.test(m.threadTs)) ? out : null;
+}
+
 export function parseMessages(payload) {
   const list = firstArray(payload, ['messages', 'results', 'items', 'data']);
   if (list && list.every((m) => asObject(m))) {
-    return { state: 'ok', messages: list.map((m) => ({ ts: toSeconds(m.ts ?? m.timestamp ?? m.date ?? m.time), text: messageText(m) })), cursor: nextCursor(payload) };
+    return { state: 'ok', messages: list.map((m) => ({ ts: toSeconds(m.ts ?? m.timestamp ?? m.date ?? m.time), text: messageText(m), threadTs: [m.thread_ts, m.ts].find((t) => typeof t === 'string') ?? '', poster: { id: asText(m.user ?? m.user_id), name: asText(m.user_name ?? m.username), email: '' } })), cursor: nextCursor(payload) };
   }
   const o = asObject(payload);
   const text = firstString(payload, ['results', 'text', 'messages']);
-  if (typeof text === 'string') return { state: 'ok', messages: [{ ts: null, text, serverFiltered: true }], cursor: nextCursor(payload) ?? textCursor(asText(o?.pagination_info)) };
+  if (typeof text === 'string') return { state: 'ok', messages: transcriptMessages(text) ?? [{ ts: null, text, serverFiltered: true }], cursor: nextCursor(payload) ?? textCursor(asText(o?.pagination_info)) };
   return { state: UNVERIFIED, messages: [], cursor: null };
 }
 
 export function mrUrlsFromMessages(messages, { oldest, latest } = {}) {
   const bounded = oldest != null || latest != null;
   const inRange = messages.filter((m) => (m.serverFiltered === true ? true : m.ts == null ? !bounded : (oldest == null || m.ts >= oldest) && (latest == null || m.ts <= latest)));
-  return { urls: extractMrUrls(inRange.map((m) => m.text).join('\n')), rangeApplied: messages.every((m) => !undated(m)) };
+  // A link shared more than once belongs to the thread of its earliest message.
+  const sources = new Map();
+  for (const m of inRange) {
+    if (!SLACK_TS.test(m.threadTs ?? '')) continue;
+    for (const url of extractMrUrls(m.text)) if (!sources.has(url) || Number(m.threadTs) < Number(sources.get(url).threadTs)) sources.set(url, { threadTs: m.threadTs, poster: m.poster });
+  }
+  return { urls: extractMrUrls(inRange.map((m) => m.text).join('\n')), sources, rangeApplied: messages.every((m) => !undated(m)) };
 }
 
 export function slackClient(call) {
@@ -118,7 +139,7 @@ export function slackClient(call) {
     const match = channels.find((c) => c.id === typed || c.name === typed);
     const value = CHANNEL_ID.test(typed) ? typed : match?.id;
     if (!value) return { state: 'channel_unresolved', urls: [] };
-    const base = { channel_id: value, oldest: String(range.oldest), latest: String(range.latest), limit: 100 };
+    const base = { channel_id: value, oldest: String(range.oldest), latest: String(range.latest), limit: 100, response_format: 'detailed' };
 
     const messages = [];
     let cursor = null;
@@ -133,9 +154,28 @@ export function slackClient(call) {
     }
     const bounded = range?.oldest != null || range?.latest != null;
     if (bounded && messages.length && messages.every(undated)) return { state: UNVERIFIED, urls: [] };
-    const { urls, rangeApplied } = mrUrlsFromMessages(messages, range);
-    return { state: 'ok', urls, rangeApplied, messageCount: messages.length, truncated, undated: messages.filter(undated).length };
+    const { urls, sources, rangeApplied } = mrUrlsFromMessages(messages, range);
+    for (const s of sources.values()) s.channelId = value;
+    return { state: 'ok', urls, sources, rangeApplied, messageCount: messages.length, truncated, undated: messages.filter(undated).length };
   };
 
-  return { listChannels, readMrUrls };
+  // The Slack user to mention: whoever shared the link when that is the author, otherwise a single search match. Null when unsure.
+  const findOwner = async ({ poster, author, authorName }) => {
+    const same = (a, b) => Boolean(a) && Boolean(b) && a.trim().toLowerCase() === b.trim().toLowerCase();
+    if (SLACK_USER.test(poster?.id ?? '') && (same(poster.name, authorName) || same(poster.name, author) || same(poster.email?.split('@')[0], author))) return poster.id;
+    const query = authorName || author;
+    if (!query) return null;
+    // The shape of this reply is unverified, so it is only trusted when it names the author and exactly one user id.
+    const text = asText(await call('Slack', 'slack_search_users', { query }));
+    const ids = new Set((text.match(/\b[UW][A-Z0-9]{8,}\b/g) ?? []).filter((id) => /\d/.test(id)));
+    return ids.size === 1 && text.toLowerCase().includes(query.toLowerCase()) ? [...ids][0] : null;
+  };
+
+  const sendReply = (thread, message) => {
+    const t = slackThread(thread);
+    if (!t) throw new Error('not a Slack thread');
+    return call('Slack', 'slack_send_message', { channel_id: t.channelId, thread_ts: t.threadTs, message });
+  };
+
+  return { listChannels, readMrUrls, findOwner, sendReply };
 }

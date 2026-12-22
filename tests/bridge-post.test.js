@@ -309,104 +309,109 @@ describe('post_draft', () => {
   });
 });
 
-describe('post_draft follow-up message', () => {
+describe('post_draft review history and the Slack follow-up status', () => {
   let env;
   let server;
+  const KEY = 'tester|gitlab.example.com|42!7';
   const FOLLOW_FP = `f0${HEAD}`;
+  const THREAD = { channelId: 'C0123456789', threadTs: '1700000000.000100' };
   const start = async (config = {}, routes = [postRoute()]) => {
     env = makeEnv({ config: { gitlabHost: 'gitlab.example.com', ...config } });
     seed(env);
     env.setRoutes([...defaultRoutes(), ...routes]);
     server = await startServer(env);
   };
-  const followUps = () => posts(env).map((p) => JSON.parse(p.body)).filter((b) => !b.body.startsWith('**'));
+  const reviews = () => {
+    try { return JSON.parse(fs.readFileSync(path.join(env.configDir, 'reviews.json'), 'utf8')); } catch { return null; }
+  };
+  const status = async () => (await server.ok('resolve_mrs', { urls: [MR_URL] })).mrs[0].review;
   afterEach(async () => {
     await server.stop();
     env.cleanup();
   });
 
-  it('posts one general note mentioning the author GitLab reports, after the review comments', async () => {
+  it('records the review under account, host, project id, merge request and head, and never posts a general GitLab note', async () => {
     await start();
-    const r = await server.ok('post_draft', post({ findingIds: [A.id, B.id] }));
-    assert.deepEqual(r.followUp, { status: 'posted', author: 'dev-a' });
-    assert.equal(posts(env).length, 3);
-    const note = JSON.parse(posts(env)[2].body);
-    assert.equal(note.position, undefined);
-    assert.ok(note.body.startsWith("Hi @dev-a, I've left some feedback for your consideration. Kindly review it"));
-    assert.ok(note.body.includes(signed(FOLLOW_FP)));
-    assert.equal(env.state().posted[postedKey(FOLLOW_FP)].mode, 'follow_up');
+    assert.deepEqual(await status(), { status: 'new' });
+    const r = await server.ok('post_draft', post({ findingIds: [A.id, B.id], slack: THREAD }));
+    assert.deepEqual(r.review, { key: KEY, status: 'reviewed', notify: 'pending', slack: THREAD });
+    assert.equal(posts(env).length, 2);
+    for (const p of posts(env)) assert.ok(JSON.parse(p.body).position, 'every GitLab post is an inline review comment');
+    assert.deepEqual(Object.keys(reviews()), [KEY]);
+    assert.deepEqual(Object.keys(reviews()[KEY]), [HEAD]);
+    assert.equal(fs.statSync(path.join(env.configDir, 'reviews.json')).mode & 0o777, 0o600);
+    assert.deepEqual(await status(), { key: KEY, status: 'reviewed', notify: 'pending', slack: THREAD });
     posts(env).forEach((p) => assertSafeGlabArgv(p.argv));
   });
 
-  it('uses the message saved in settings', async () => {
-    await start({ followUpTemplate: 'Thanks @{{author_username}}, see my notes.' });
-    assert.equal((await server.ok('post_draft', post())).followUp.status, 'posted');
-    assert.ok(followUps()[0].body.startsWith('Thanks @dev-a, see my notes.\n\n<!-- cra:fp='));
+  it('does not mark a partially posted review, and marks it once the retry completes it', async () => {
+    await start({}, [postRoute({ body: 'Alpha', fail: true, err: '500' }), postRoute()]);
+    const first = await server.ok('post_draft', post({ findingIds: [A.id, B.id] }));
+    assert.deepEqual(first.results.map((r) => r.status), ['failed', 'posted']);
+    assert.equal(first.review, null);
+    assert.equal(reviews(), null);
+    assert.deepEqual(await status(), { status: 'new' });
+    env.setRoutes([...defaultRoutes(), postRoute()]);
+    const again = await server.ok('post_draft', post({ findingIds: [A.id, B.id] }));
+    assert.deepEqual(again.results.map((r) => r.status), ['posted', 'skipped_duplicate']);
+    assert.equal(again.review.status, 'reviewed');
   });
 
-  it('sends nothing when it is turned off, and nothing when no review comment was posted', async () => {
-    await start({ followUpEnabled: false });
-    assert.deepEqual((await server.ok('post_draft', post())).followUp, { status: 'disabled' });
-    assert.equal(posts(env).length, 1);
-    await server.stop();
-    env.cleanup();
-
-    await start({}, [postRoute({ fail: true, err: 'glab: 500 Internal Server Error' })]);
-    const r = await server.ok('post_draft', post());
-    assert.deepEqual([r.results[0].status, r.followUp], ['failed', { status: 'not_needed' }]);
-    assert.equal(followUps().length, 0);
-  });
-
-  it('sends the follow-up once: later posts, retries and a restart do not repeat it', async () => {
+  it('shows Updated when the head moves, and New for another GitLab account', async () => {
     await start();
-    assert.equal((await server.ok('post_draft', post())).followUp.status, 'posted');
-    assert.deepEqual((await server.ok('post_draft', post({ findingIds: [A.id, B.id] }))).followUp, { status: 'already_sent' });
+    await server.ok('post_draft', post());
+    env.setRoutes([{ path: `^${MR_API}$`, out: gitlabMr({ sha: 'd'.repeat(40), diff_refs: { base_sha: 'b'.repeat(40), start_sha: 'c'.repeat(40), head_sha: 'd'.repeat(40) } }) }, ...defaultRoutes()]);
+    assert.deepEqual(await status(), { status: 'updated' });
+    env.setRoutes([{ path: '^user$', out: { username: 'someone-else' } }, ...defaultRoutes()]);
+    assert.deepEqual(await status(), { status: 'new' });
+  });
+
+  it('keeps history and the sent mark across a restart and a wiped state file, so nothing is notified twice', async () => {
+    await start();
+    await server.ok('post_draft', post());
+    assert.deepEqual(await server.ok('mark_notified', { reviewKey: KEY, headSha: HEAD }), { notify: 'sent' });
     await server.stop();
     server = await startServer(env);
-    assert.deepEqual((await server.ok('post_draft', post({ findingIds: [A.id, B.id] }))).followUp, { status: 'already_sent' });
-    assert.equal(followUps().length, 1);
+    assert.equal((await status()).notify, 'sent');
+    assert.equal((await server.ok('post_draft', post({ findingIds: [A.id, B.id] }))).review.notify, 'sent');
+    seed(env);
+    assert.deepEqual([(await status()).status, (await status()).notify], ['reviewed', 'sent']);
   });
 
-  it('does not repeat a follow-up that is on GitLab but missing from local state', async () => {
+  it('records the follow-up as off when it is disabled, and ignores a thread that is not a Slack id', async () => {
+    await start({ followUpEnabled: false });
+    const r = await server.ok('post_draft', post({ slack: { channelId: '../../etc', threadTs: '<@U1>' } }));
+    assert.deepEqual(r.review, { key: KEY, status: 'reviewed', notify: 'off' });
+  });
+
+  it('treats a 1.4.0 GitLab follow-up on this commit as already sent, from local state or from the live note', async () => {
     await start();
     env.setRoutes([{ path: `^${MR_API}/discussions\\?`, out: [{ notes: [{ body: `Hi ${signed(FOLLOW_FP)}` }] }] }, ...defaultRoutes(), postRoute()]);
-    assert.deepEqual((await server.ok('post_draft', post())).followUp, { status: 'already_sent' });
-    assert.equal(followUps().length, 0);
+    assert.equal((await server.ok('post_draft', post())).review.notify, 'sent');
+    assert.equal(posts(env).length, 1);
   });
 
-  it('reports a failed follow-up apart from the comments, never reposts them, and sends it with the next posted comment', async () => {
-    await start({}, [postRoute({ body: '"position"' }), postRoute({ fail: true, err: 'glab: 500 Internal Server Error private-detail' })]);
-    const first = await server.ok('post_draft', post());
-    assert.deepEqual(first.results, [{ findingId: A.id, status: 'posted', mode: 'inline' }]);
-    assert.deepEqual(first.followUp, { status: 'failed' });
-    assert.ok(!JSON.stringify(first).includes('private-detail'));
-
-    env.setRoutes([...defaultRoutes(), postRoute()]);
-    // The failed attempt itself is in the log, so count from here.
-    const tried = followUps().length;
-    assert.deepEqual((await server.ok('post_draft', post())).followUp, { status: 'not_needed' });
-    assert.equal(followUps().length, tried);
-    const next = await server.ok('post_draft', post({ findingIds: [A.id, B.id] }));
-    assert.deepEqual(next.results.map((r) => r.status), ['skipped_duplicate', 'posted']);
-    assert.deepEqual(next.followUp, { status: 'posted', author: 'dev-a' });
-    assert.equal(followUps().length, tried + 1);
-  });
-
-  it('fails the follow-up, not the comments, when GitLab reports no usable author', async () => {
+  it('mark_notified only updates a recorded review', async () => {
     await start();
-    env.setRoutes([{ path: `^${MR_API}$`, out: gitlabMr({ author: null }) }, ...defaultRoutes(), postRoute()]);
-    const r = await server.ok('post_draft', post());
-    assert.deepEqual([r.results[0].status, r.followUp], ['posted', { status: 'failed' }]);
-    assert.equal(followUps().length, 0);
+    for (const args of [{ reviewKey: KEY, headSha: HEAD }, { reviewKey: '__proto__', headSha: 'constructor' }, { reviewKey: KEY }]) assert.equal((await server.call('mark_notified', args)).data?.code, 'unknown_review', JSON.stringify(args));
+    assert.equal(reviews(), null);
+  });
+
+  it('posts nothing when the signed-in account cannot be read, because the review could not be recorded', async () => {
+    await start();
+    env.setRoutes([{ path: '^user$', fail: true, err: 'glab: 500' }, ...defaultRoutes(), postRoute()]);
+    const r = await server.call('post_draft', post());
+    assert.deepEqual([r.isError, r.data.code], [true, 'glab_failed']);
+    assert.equal(posts(env).length, 0);
   });
 });
 
 describe('post_draft failure reporting', () => {
   const parsed = { host: MR.host, projectPath: MR.projectPath, iid: MR.iid };
   const publisher = (finding, postDiscussion) => {
-    const store = { getDraft: () => ({ draftId: 'draft-1', mr: MR, headSha: HEAD, findings: [finding] }), verifyMarker: () => false, signMarker: () => 's'.repeat(32), isPosted: () => false, markPosted() {} };
-    const glab = { getAll: async () => ({ items: [], truncated: false }), postDiscussion };
-    const mrs = { lookup: async () => parsed, fetchMr: async () => ({ mr: { headSha: HEAD }, diffRefs: { base_sha: 'b', start_sha: 'c', head_sha: HEAD } }) };
+    const store = { getDraft: () => ({ draftId: 'draft-1', mr: MR, headSha: HEAD, findings: [finding] }), verifyMarker: () => false, signMarker: () => 's'.repeat(32), isPosted: () => false, markPosted() {}, getReviews: () => null, markReviewed() {}, getConfig: () => ({ followUpEnabled: true }) };
+    const glab = { getAll: async () => ({ items: [], truncated: false }), postDiscussion, currentUser: async () => 'tester' };
+    const mrs = { lookup: async () => parsed, fetchMr: async () => ({ mr: { headSha: HEAD }, diffRefs: { base_sha: 'b', start_sha: 'c', head_sha: HEAD } }), reviewKey: () => 'tester|h|1!7' };
     return createPublisher({ store, glab, mrs });
   };
   const run = (p) => p.post({ draftId: 'draft-1', findingIds: [A.id], confirm: true, expectedHeadSha: HEAD });

@@ -1,4 +1,4 @@
-import { DEFAULT_FOLLOW_UP, FOLLOW_UP_MAX } from './follow-up.js';
+import { DEFAULT_FOLLOW_UP, FOLLOW_UP_MAX, LEGACY_FOLLOW_UP } from './follow-up.js';
 import { PROFILES } from './skills.js';
 
 const RANGES = ['today', 'yesterday', '3d', '7d'];
@@ -18,7 +18,7 @@ export const DEFAULT_CONFIG = Object.freeze({
 
 function template(value) {
   const text = typeof value === 'string' ? value.trim() : '';
-  return text && text.length <= FOLLOW_UP_MAX ? text : DEFAULT_FOLLOW_UP;
+  return text && text.length <= FOLLOW_UP_MAX && text !== LEGACY_FOLLOW_UP ? text : DEFAULT_FOLLOW_UP;
 }
 
 const clamp = (value, min, max, fallback) =>

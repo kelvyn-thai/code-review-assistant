@@ -21,7 +21,8 @@ export function bridgeClient(call) {
     reviewStatus: (jobId) => call('host:cra-bridge', 'review_status', jobId ? { jobId } : {}),
     reviewCancel: (jobId) => call('host:cra-bridge', 'review_cancel', { jobId }),
     saveDraft: (draftId, edits) => call('host:cra-bridge', 'save_draft', { draftId, edits }),
-    postDraft: (draftId, findingIds, expectedHeadSha) => call('host:cra-bridge', 'post_draft', { draftId, findingIds, confirm: true, expectedHeadSha }),
+    postDraft: (draftId, findingIds, expectedHeadSha, slack) => call('host:cra-bridge', 'post_draft', { draftId, findingIds, confirm: true, expectedHeadSha, ...(slack ? { slack } : {}) }),
+    markNotified: (reviewKey, headSha) => call('host:cra-bridge', 'mark_notified', { reviewKey, headSha }),
   };
 }
 

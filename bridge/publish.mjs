@@ -1,6 +1,6 @@
 import { commentBody, buildPosition } from '../src/core/post.js';
-import { fingerprint, fingerprintMarker, verifiedFingerprints } from '../src/core/findings.js';
-import { USERNAME, renderFollowUp } from '../src/core/follow-up.js';
+import { fingerprint, verifiedFingerprints } from '../src/core/findings.js';
+import { slackThread } from '../src/core/follow-up.js';
 import { mrPath } from './glab.mjs';
 import { BridgeError } from './proc.mjs';
 
@@ -19,7 +19,7 @@ export function createPublisher({ store, glab, mrs }) {
     }
   }
 
-  async function post({ draftId, findingIds, confirm, expectedHeadSha }) {
+  async function post({ draftId, findingIds, confirm, expectedHeadSha, slack }) {
     if (confirm !== true) throw new BridgeError('confirm_required', 'Posting requires confirm to be true');
     const draft = store.getDraft(draftId);
     if (!draft) throw new BridgeError('unknown_draft', 'No such draft');
@@ -29,16 +29,19 @@ export function createPublisher({ store, glab, mrs }) {
     if (posting.has(draftId)) throw new BridgeError('busy', 'This draft is already being posted');
     posting.add(draftId);
     try {
-      return await withMrLock(draft.mr.id, () => postLocked({ draft, findingIds, expectedHeadSha }));
+      return await withMrLock(draft.mr.id, () => postLocked({ draft, findingIds, expectedHeadSha, slack }));
     } finally {
       posting.delete(draftId);
     }
   }
 
-  async function postLocked({ draft, findingIds, expectedHeadSha }) {
+  async function postLocked({ draft, findingIds, expectedHeadSha, slack }) {
     const parsed = await mrs.lookup(draft.mr.url);
     const live = await mrs.fetchMr(parsed);
     if (live.mr.headSha !== expectedHeadSha || draft.headSha !== expectedHeadSha) throw new BridgeError('head_changed', 'The merge request has new commits since the review');
+    // Without a history key the review could not be recorded, and the same work could be sent twice.
+    const reviewKey = /^[0-9a-f]{7,64}$/.test(expectedHeadSha) ? mrs.reviewKey(await glab.currentUser(parsed.host), live.mr) : null;
+    if (!reviewKey) throw new BridgeError('glab_failed', 'The signed-in GitLab account or the merge request commit could not be read, so nothing was posted');
 
     const scope = `${draft.mr.host}|${draft.mr.id}`;
     const verify = (fp, sig) => store.verifyMarker(scope, fp, sig);
@@ -105,34 +108,21 @@ export function createPublisher({ store, glab, mrs }) {
       }
     }
     const n = (s) => results.filter((r) => r.status === s).length;
-    let followUp;
+    const summary = `${n('posted')} posted, ${n('skipped_duplicate')} skipped as duplicates, ${n('failed')} failed`;
+    // Reviewed means every comment asked for is on GitLab. A partial post leaves the history untouched.
+    if (!results.every((r) => r.status === 'posted' || r.status === 'skipped_duplicate')) return { results, summary, review: null };
     try {
-      followUp = await sendFollowUp(n('posted'));
-    } catch {
-      followUp = { status: 'failed' };
-    }
-    return { results, summary: `${n('posted')} posted, ${n('skipped_duplicate')} skipped as duplicates, ${n('failed')} failed`, followUp };
-
-    // One note per head commit, sent after a post in which at least one review comment went out.
-    async function sendFollowUp(posted) {
-      const config = store.getConfig();
-      if (!config.followUpEnabled) return { status: 'disabled' };
       const fp = `f0${expectedHeadSha}`;
-      if (store.isPosted(scope, fp) || liveMarkers.has(fp)) return { status: 'already_sent' };
-      if (!posted) return { status: 'not_needed' };
-      const author = live.mr.author;
-      // The state file and the note marker only keep hex keys, so a head that is not a hex sha could repeat the note.
-      if (!USERNAME.test(author) || !/^[0-9a-f]+$/.test(expectedHeadSha)) return { status: 'failed' };
-      const text = renderFollowUp(config.followUpTemplate, author);
-      const r = await send({ body: `${text}\n\n${fingerprintMarker(fp, store.signMarker(scope, fp))}` });
-      if (!r.ok) return { status: 'failed' };
-      liveMarkers.add(fp);
-      try {
-        store.markPosted(scope, fp, { mode: 'follow_up', discussionId: r.id });
-      } catch {
-        return { status: 'posted', author, recordFailed: true };
-      }
-      return { status: 'posted', author };
+      const before = store.getReviews(reviewKey);
+      const prior = before && Object.hasOwn(before, expectedHeadSha) ? before[expectedHeadSha] : null;
+      // 1.4.0 posted the follow-up as a GitLab comment; a commit that got one is not notified again.
+      const sent = prior?.notify === 'sent' || store.isPosted(scope, fp) || liveMarkers.has(fp);
+      const notify = sent ? 'sent' : store.getConfig().followUpEnabled ? 'pending' : 'off';
+      const thread = slackThread(slack) ?? slackThread(prior?.slack);
+      store.markReviewed(reviewKey, expectedHeadSha, { notify, ...(thread ? { slack: thread } : {}) });
+      return { results, summary, review: { key: reviewKey, status: 'reviewed', notify, ...(thread ? { slack: thread } : {}) } };
+    } catch {
+      return { results, summary, review: null, recordFailed: true };
     }
   }
 

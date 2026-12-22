@@ -68,7 +68,9 @@ select{text-overflow:ellipsis}
 .review-reviewing{background:#fff6e8;border-color:#d9a05a;color:#7a4300}
 .review-draft_ready{background:#e3f1fb;border-color:#7fb3d8;color:#0e4a73}
 .review-error{background:#fdecea;border-color:#d98780;color:#8c1a12}
-.review-posted{background:#e8f6ee;border-color:#6bb88a;color:#17572f}
+.review-posted,.history-reviewed{background:#e8f6ee;border-color:#6bb88a;color:#17572f}
+.history-updated{background:#fff6e8;border-color:#d9a05a;color:#7a4300}
+.history{display:grid;gap:6px;justify-items:start;margin:8px 0}.history p{margin:0}
 .review-partial{background:#fff6e8;border-color:#d9a05a;color:#7a4300}
 .sev-critical{background:#fdecea;border-color:#d98780;color:#8c1a12}
 .sev-major{background:#fff0dc;border-color:#d9a05a;color:#7a4300}
@@ -161,6 +163,7 @@ footer{padding:0 16px 16px;text-align:center;font-size:12px;color:var(--muted)}
   <div class="layout">
     <section class="card" aria-labelledby="list-h">
       <div class="panel-head"><h2 id="list-h">Merge requests</h2><span id="count" class="count" role="status">0</span><button id="review-checked" type="button" class="btn" hidden>Review checked</button></div>
+      <div class="field"><label for="history">Show</label><select id="history"><option value="pending">Pending review</option><option value="reviewed">Reviewed</option><option value="all">All</option></select></div>
       <p id="queue-msg" class="muted small" role="status"></p>
       <ul id="mr-list"></ul>
     </section>

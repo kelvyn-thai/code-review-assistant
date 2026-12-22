@@ -1,5 +1,5 @@
 import { DEFAULT_FOLLOW_UP, FOLLOW_UP_MAX } from '../core/follow-up.js';
-import { REVIEW_STATUS, REPO_URL, COMMENT_MAX, groupFindings, fileLabel, findingName, elapsedLabel, mrLabel, commentProblem, commentProblems, isPosted, openFindings, failureText, accountLine, postableIds, dropNote, isSafeLink, statusOf } from './state.js';
+import { REVIEW_STATUS, HISTORY_STATUS, historyOf, ownerName, REPO_URL, COMMENT_MAX, groupFindings, fileLabel, findingName, elapsedLabel, mrLabel, commentProblem, commentProblems, isPosted, openFindings, failureText, accountLine, postableIds, dropNote, isSafeLink, statusOf } from './state.js';
 
 let doc = globalThis.document;
 export const useDocument = (d) => { doc = d; };
@@ -54,11 +54,13 @@ export function renderBanner(root, notices, handlers) {
 export function renderList(root, { mrs, visible, selectedId, checked, sessions }, handlers) {
   const ul = root;
   if (!visible.length) {
-    ul.replaceChildren(h('li', { class: 'empty' }, mrs.length ? 'No merge requests match this assignee filter.' : 'No merge requests yet. Find them in a Slack channel, or paste links in the box above.'));
+    ul.replaceChildren(h('li', { class: 'empty' }, mrs.length ? 'No merge requests match these filters. Change Show or Assignee to see the rest.' : 'No merge requests yet. Find them in a Slack channel, or paste links in the box above.'));
     return;
   }
   ul.replaceChildren(...visible.map((mr) => {
-    const status = REVIEW_STATUS[statusOf(sessions.get(mr.id))];
+    // What this page is doing with the merge request wins; otherwise the row shows the saved history.
+    const live = statusOf(sessions.get(mr.id));
+    const [status, cls] = live === 'not_reviewed' ? [HISTORY_STATUS[historyOf(mr)], `history-${historyOf(mr)}`] : [REVIEW_STATUS[live], `review-${live}`];
     const assignee = mr.assignees?.length ? mr.assignees.join(', ') : 'unassigned';
     return h('li', { class: `row${mr.id === selectedId ? ' is-selected' : ''}` },
       h('input', { type: 'checkbox', class: 'row-check', checked: checked.has(mr.id), 'aria-label': `Select !${mr.iid} ${mr.title} for review`, 'data-focus': `check-${mr.id}`, on: { change: (e) => handlers.onCheck(mr.id, e.target.checked) } }),
@@ -69,7 +71,7 @@ export function renderList(root, { mrs, visible, selectedId, checked, sessions }
         h('span', { class: 'row-chips' },
           chip(STATE_LABEL[mr.state] ?? mr.state ?? 'Unknown', `state-${mr.state}`),
           mr.draft ? chip('Draft', 'state-draft') : null,
-          chip(`${status.mark} ${status.label}`, `review-${statusOf(sessions.get(mr.id))}`)),
+          chip(`${status.mark} ${status.label}`, cls)),
       ));
   }));
 }
@@ -187,7 +189,15 @@ export function renderDetail(root, ctx, handlers) {
       ? h('button', { type: 'button', class: 'btn', on: { click: handlers.onRun } }, 'Re-run review on the new commit')
       : h('button', { type: 'button', class: 'btn', on: { click: handlers.onRetryPost } }, 'Retry post')) : null;
 
-  root.replaceChildren(...[head, controls, runNote, account_, skills, progress, error, postError, hasDraft ? renderDraft(session, handlers, ui, refs) : null].filter(Boolean));
+  // Saved history for this commit, with the one action it can need: sending the Slack reply that did not go out.
+  const reviewed = historyOf(mr) === 'reviewed';
+  const notice = session.notice;
+  const history = reviewed || notice ? h('div', { class: 'history' },
+    reviewed ? h('p', { class: 'muted small', id: 'history-line', text: `Reviewed at this commit. Slack follow-up: ${{ sent: 'sent', pending: 'not sent', off: 'off' }[mr.review.notify] ?? 'not sent'}.` }) : null,
+    notice ? h('p', { class: `banner ${notice.tone}`, role: 'status', text: notice.text }) : null,
+    reviewed && mr.review.notify === 'pending' && ctx.canNotify ? h('button', { type: 'button', class: 'btn', 'data-focus': 'notify', disabled: session.notifying, on: { click: handlers.onNotify } }, session.notifying ? 'Sending…' : 'Send Slack follow-up') : null) : null;
+
+  root.replaceChildren(...[head, controls, runNote, account_, skills, history, progress, error, postError, hasDraft ? renderDraft(session, handlers, ui, refs) : null].filter(Boolean));
   if (hasDraft) updateCounts(refs, session);
   return refs;
 }
@@ -236,7 +246,7 @@ export function renderConfirm(dialog, { mr, summary, followUp = '' }, handlers) 
     h('h2', { id: 'confirm-h', text: 'Post comments to GitLab?' }),
     h('p', {}, `Post ${count} ${count === 1 ? 'comment' : 'comments'} to `, h('strong', { text: `${mr.projectPath} !${mr.iid}` }), ` “${mr.title}”.`),
     h('p', { text: `${inline} inline on code, ${mrLevel} as merge request comments.` }),
-    followUp ? h('p', { text: `Then 1 follow-up comment that notifies @${mr.author}:` }) : null,
+    followUp ? h('p', { text: `Then, if every comment is posted, 1 reply in the Slack thread that mentions ${ownerName(mr)}:` }) : null,
     followUp ? h('blockquote', { class: 'follow-up', text: followUp }) : null,
     h('p', { class: 'muted', text: 'This only adds comments. Nothing is approved or merged.' }),
     h('div', { class: 'actions' },
@@ -285,8 +295,8 @@ export function renderSettings(dialog, { status, offline, config, profiles, rang
         reviewSkills.length ? h('ul', { class: 'plain nolist' }, reviewSkills.map((k, i) => h('li', {}, h('label', { class: 'check' }, refs.extras[i], ` ${k.name}`)))) : h('p', { class: 'muted small', text: offline ? 'Reopen Settings when the bridge is online.' : 'No review skills found on this machine.' }),
         h('p', { class: 'muted small', text: 'Ticked skills run on every review, in addition to the ones the page picks.' })),
       h('fieldset', { class: 'extras' }, h('legend', { text: 'Follow-up message' }),
-        h('label', { class: 'check' }, refs.followUp, ' After posting review comments, post one comment that mentions the merge request author'),
-        field('set-template', 'Message', refs.template, 'Use {{author_username}} for the author. Leave it empty to go back to the default message.')),
+        h('label', { class: 'check' }, refs.followUp, ' After posting review comments, reply in the Slack thread the merge request was shared in and mention its author'),
+        field('set-template', 'Message', refs.template, 'Use {{owner}} for the Slack mention of the author. It is sent to Slack only, never as a GitLab comment. Leave it empty to go back to the default message.')),
       h('p', { id: 'settings-msg', class: 'muted', role: 'status' }),
       h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', on: { click: handlers.onClose } }, 'Close'), h('button', { type: 'submit', class: 'btn primary', disabled: offline }, 'Save settings'))),
     h('h3', { text: 'Preferences' }),

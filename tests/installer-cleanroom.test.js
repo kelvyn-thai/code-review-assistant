@@ -7,7 +7,7 @@ import path from 'node:path';
 import { extractStoredZip } from '../installer/zip.mjs';
 import { builtRelease, sandbox, sha } from './fixtures/installer/harness.mjs';
 
-const CONTRACT_TOOLS = ['bridge_status', 'get_config', 'save_config', 'resolve_mrs', 'discover_skills', 'plan_review', 'review_start', 'review_status', 'review_cancel', 'save_draft', 'post_draft'];
+const CONTRACT_TOOLS = ['bridge_status', 'get_config', 'save_config', 'resolve_mrs', 'discover_skills', 'plan_review', 'review_start', 'review_status', 'review_cancel', 'save_draft', 'post_draft', 'mark_notified'];
 
 function extract(zipPath, dir) {
   try {
@@ -66,7 +66,7 @@ test('clean room: the real release zip, extracted into an empty folder, installs
 
   const doctor = cra(sb.current(), 'doctor');
   assert.equal(doctor.status, 0, doctor.stdout + doctor.stderr);
-  assert.match(doctor.stdout, /\[PASS\] Bridge handshake: 11 tools/);
+  assert.match(doctor.stdout, /\[PASS\] Bridge handshake: 12 tools/);
   assert.match(doctor.stdout, /\[PASS\] Installed files/);
 
   const again = cra(pkgDir, 'install', '--yes');

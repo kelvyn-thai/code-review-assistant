@@ -92,7 +92,7 @@ Flags: `--yes` (accept the plan; required without a terminal), `--replace-existi
 <config-dir>/                       default ~/.config/code-review-assistant (0700 when the installer creates it)
   install.json                      mode 0600: schemaVersion, version, previousVersion, paths, installedAt,
                                     backup path, the entry written and its sha256
-  config.json, state.json, signing.key   owned by the bridge, never touched except by uninstall --purge
+  config.json, state.json, reviews.json, signing.key   owned by the bridge, never touched except by uninstall --purge
 <Claude Desktop config>             macOS ~/Library/Application Support/Claude/claude_desktop_config.json
                                     Linux ~/.config/Claude/claude_desktop_config.json
   claude_desktop_config.json.cra-backup-<timestamp>   last 5 kept, mode 0600

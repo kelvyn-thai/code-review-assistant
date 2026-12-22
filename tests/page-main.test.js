@@ -80,10 +80,16 @@ test('the built page wiring runs find -> select -> review -> post against the de
 
   button(el('detail'), 'Post 2 comments').fire('click');
   assert.equal(el('confirm-dialog').open, true);
-  assert.ok(el('confirm-dialog').textContent.includes("Then 1 follow-up comment that notifies @dana.reyes:Hi @dana.reyes, I've left some feedback"));
+  assert.ok(el('confirm-dialog').textContent.includes("Then, if every comment is posted, 1 reply in the Slack thread that mentions Dana Reyes:Hi @Dana Reyes, I've left some friendly feedback on your MR."));
   button(el('confirm-dialog'), 'Post 2 comments').fire('click');
   await until(() => el('detail').textContent.includes('2 posted'));
-  assert.match(el('detail').textContent, /Follow-up message posted, mentioning @dana\.reyes\./);
+  await until(() => el('detail').textContent.includes('Follow-up sent to the Slack thread.'));
+  assert.match(el('detail').textContent, /Reviewed at this commit\. Slack follow-up: sent\./);
+  // The reply went to the thread the link was found in, mentions the poster who is the author, and GitLab got no general note.
+  assert.equal(globalThis.__slackSent.length, 1);
+  assert.match(globalThis.__slackSent[0].thread_ts, /^\d+\.000100$/);
+  assert.deepEqual([globalThis.__slackSent[0].channel_id, globalThis.__slackSent[0].message], ['C0123456789', "Hi <@U0DANA00001>, I've left some friendly feedback on your MR. Kindly review it when you have a chance. Thank you!"]);
+  assert.equal(globalThis.__calls.includes('Slack/slack_search_users'), false);
   assert.match(el('detail').textContent, /✓ Posted/);
   assert.ok(globalThis.__calls.includes('host:cra-bridge/post_draft'));
   assert.equal(el('banner').textContent.includes('Slack unavailable'), false);

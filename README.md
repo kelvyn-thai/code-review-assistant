@@ -15,6 +15,8 @@ A Claude Artifact page is the interface. A small local bridge runs on your machi
 3. **Run review** reviews the real diff. Findings carry a severity, file and line, the issue, a recommendation and the code as evidence. Findings that are not on changed lines, or that repeat an existing MR comment, are dropped.
 4. Edit, exclude or select comments. Issue, recommendation and evidence are shown for every finding; only Suggestions are collapsed by default. If the humanize step rewrote a comment, **Restore original** brings back the text the review wrote.
 5. **Copy comments**, or **Post** after a confirmation step. Inline comments are used when the line is in the diff, otherwise a merge request comment. Re-posting the same finding is blocked.
+6. When every selected comment is posted, the merge request is recorded as **Reviewed** at that commit, and one follow-up reply goes to the Slack thread where its link was found, mentioning the author. The confirmation step shows the message first. Turn it off or change it in Settings.
+7. The list shows **New** and **Updated** (new commits since your review) merge requests. Use **Show** to see Reviewed ones. The history is a file on your machine and survives restarts and updates.
 
 ## Requirements
 
@@ -74,6 +76,10 @@ A push to this repository does not change a published Artifact. Update the Artif
 
 ## Limits
 
+- The Slack follow-up needs the thread the link was found in: a pasted link gets none. The author is matched to a Slack user by name: the person who shared the link when their name or email matches the GitLab author, otherwise a Slack user search that returns exactly one person. When that is not certain, nothing is sent and the page says so; there is no GitLab fallback. The reply of the Slack user search has an unverified shape.
+- Turning the follow-up on later does not send it for commits reviewed while it was off.
+- A merge request counts as Reviewed only after comments were posted. A review that finds nothing to post leaves it as New or Updated.
+- If the Slack reply is sent but the bridge cannot record it, the page records it on retry without sending again; closing the page before that retry can lead to a second reply.
 - Slack thread replies are not read, only channel messages. Reading stops after a fixed number of pages and the page says so. Messages without a timestamp are skipped when a date range is set, and a reply with no timestamps at all is reported as unverified so you can add links by hand.
 - "Last N days" means calendar days counted from the start of the local day, not 24-hour windows.
 - Only the changed files are fetched for context. Imports, callers and types around the change are not read.

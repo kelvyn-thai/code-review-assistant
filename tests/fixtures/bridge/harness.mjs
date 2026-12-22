@@ -37,7 +37,7 @@ const DIFFS = [
 ];
 
 export const gitlabMr = (over = {}) => ({
-  iid: 7, title: 'Add cart hook', author: { username: 'dev-a' }, assignees: [{ username: 'dev-b' }],
+  iid: 7, project_id: 42, title: 'Add cart hook', author: { username: 'dev-a', name: 'Dev A' }, assignees: [{ username: 'dev-b' }],
   source_branch: 'feature/cart', target_branch: 'main', state: 'opened', draft: false, sha: HEAD,
   description: 'Adds a cart hook.', diff_refs: { base_sha: 'b'.repeat(40), start_sha: 'c'.repeat(40), head_sha: HEAD }, ...over,
 });

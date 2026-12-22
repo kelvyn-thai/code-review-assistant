@@ -35,7 +35,10 @@ const until = async (fn, ms = 20000) => {
 const el = (id) => document.getElementById(id);
 const button = (root, text) => root.find((n) => n.tag === 'button' && n.textContent === text)[0];
 
-test('a failed follow-up is reported next to the posted comments and goes out with the next posted comment, once', async () => {
+const slackCalls = (tool) => globalThis.__calls.filter((c) => c === `Slack/${tool}`).length;
+const bridgeCalls = (tool) => globalThis.__calls.filter((c) => c === `host:cra-bridge/${tool}`).length;
+
+test('a failed Slack follow-up leaves the review recorded, and the retry sends it once without posting to GitLab again', async () => {
   new Function('window', 'location', 'URLSearchParams', readFileSync(new URL('../demo/stub.js', import.meta.url), 'utf8'))(globalThis, globalThis.location, URLSearchParams);
   await import('../src/app/main.js');
   await until(() => el('channel').children.length > 1);
@@ -50,22 +53,32 @@ test('a failed follow-up is reported next to the posted comments and goes out wi
 
   for (const box of el('detail').find((n) => n.tag === 'input' && /^Include (Major|Minor)/.test(n.attrs['aria-label'] ?? ''))) { box.checked = true; box.fire('change'); }
   button(el('detail'), 'Post 2 comments').fire('click');
-  assert.ok(el('confirm-dialog').textContent.includes('Then 1 follow-up comment that notifies @dana.reyes:'));
+  assert.ok(el('confirm-dialog').textContent.includes('1 reply in the Slack thread that mentions Dana Reyes:'));
   button(el('confirm-dialog'), 'Post 2 comments').fire('click');
-  await until(() => el('detail').textContent.includes('2 posted'));
-  const posts = () => globalThis.__calls.filter((c) => c.endsWith('post_draft')).length;
-  const chips = () => el('detail').find((n) => n.tag === 'span' && n.textContent.startsWith('✓ Posted')).length;
-  assert.match(el('detail').textContent, /2 posted, 0 skipped as duplicates, 0 failed\. The follow-up message was not posted/);
-  assert.deepEqual([posts(), chips()], [1, 2]);
+  await until(() => el('detail').textContent.includes('Slack follow-up not sent.'));
+  assert.match(el('detail').textContent, /2 posted, 0 skipped as duplicates, 0 failed\./);
+  assert.match(el('detail').textContent, /Reviewed at this commit\. Slack follow-up: not sent\./);
+  assert.match(el('detail').textContent, /review comments are not posted again\. Slack did not accept the message/);
   assert.equal(el('detail').textContent.includes('Posting problem'), false);
+  assert.deepEqual([bridgeCalls('post_draft'), slackCalls('slack_send_message'), bridgeCalls('mark_notified'), globalThis.__slackSent.length], [1, 1, 0, 0]);
 
-  // The next posted comment carries the follow-up, and the one after that does not offer it again.
+  // Retry: Slack only. Two fast clicks still send one reply.
+  const retry = button(el('detail'), 'Send Slack follow-up');
+  retry.fire('click');
+  retry.fire('click');
+  await until(() => el('detail').textContent.includes('Follow-up sent to the Slack thread.'));
+  assert.deepEqual([bridgeCalls('post_draft'), slackCalls('slack_send_message'), bridgeCalls('mark_notified'), globalThis.__slackSent.length], [1, 2, 1, 1]);
+  assert.match(globalThis.__slackSent[0].message, /^Hi <@U0DANA00001>, /);
+  assert.match(el('detail').textContent, /Slack follow-up: sent\./);
+  assert.equal(button(el('detail'), 'Send Slack follow-up'), undefined);
+
+  // Posting the last comment on the same commit does not notify again.
   const last = el('detail').find((n) => n.tag === 'input' && /^Include Suggestion/.test(n.attrs['aria-label'] ?? ''))[0];
   last.checked = true;
   last.fire('change');
   button(el('detail'), 'Post 1 comment').fire('click');
-  assert.ok(el('confirm-dialog').textContent.includes('Then 1 follow-up comment that notifies @dana.reyes:'));
+  assert.equal(/Slack/.test(el('confirm-dialog').textContent), false);
   button(el('confirm-dialog'), 'Post 1 comment').fire('click');
-  await until(() => el('detail').textContent.includes('Follow-up message posted, mentioning @dana.reyes.'));
-  assert.deepEqual([posts(), chips()], [2, 3]);
+  await until(() => bridgeCalls('post_draft') === 2 && el('detail').textContent.includes('1 posted'));
+  assert.deepEqual([slackCalls('slack_send_message'), bridgeCalls('mark_notified')], [2, 1]);
 });

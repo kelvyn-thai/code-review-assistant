@@ -1,4 +1,4 @@
-import { renderFollowUp } from '../core/follow-up.js';
+import { renderFollowUp, slackThread } from '../core/follow-up.js';
 import { neutralizeQuickActions } from '../core/post.js';
 
 export const REVIEW_STATUS = {
@@ -9,6 +9,18 @@ export const REVIEW_STATUS = {
   partial: { label: 'Partial', mark: '◐' },
   error: { label: 'Needs retry', mark: '✕' },
 };
+
+// From the bridge's review history: what this account already posted for the merge request.
+export const HISTORY_STATUS = {
+  new: { label: 'New', mark: '○' },
+  updated: { label: 'Updated', mark: '◒' },
+  reviewed: { label: 'Reviewed', mark: '●' },
+};
+export const HISTORY_FILTERS = ['pending', 'reviewed', 'all'];
+export const historyOf = (mr) => (Object.hasOwn(HISTORY_STATUS, mr?.review?.status) ? mr.review.status : 'new');
+
+// Pending is everything not reviewed at its current commit. `keepId` stays listed, so a row does not vanish under the reader.
+export const filterByHistory = (mrs, mode, keepId) => (mode === 'all' ? mrs : mrs.filter((m) => m.id === keepId || (historyOf(m) === 'reviewed') === (mode === 'reviewed')));
 
 export const REPO_URL = 'https://github.com/kelvyn-thai/code-review-assistant';
 export const COMMENT_MAX = 4000;
@@ -23,7 +35,7 @@ export const RANGE_PRESETS = [
   { value: 'custom', label: 'Custom' },
 ];
 
-export const newSession = () => ({ phase: 'idle', stage: '', draft: null, selected: new Set(), results: new Map(), error: null, postError: null, planned: null, outcome: null, baseline: null, followUpSent: false });
+export const newSession = () => ({ phase: 'idle', stage: '', draft: null, selected: new Set(), results: new Map(), error: null, postError: null, planned: null, outcome: null, baseline: null, notice: null });
 
 export const statusOf = (session) => {
   switch (session?.phase) {
@@ -108,7 +120,7 @@ export function describeSave(sent, got) {
 }
 
 // post_draft throws only before the first POST; per-comment failures come back as results.
-const NOTHING_POSTED = new Set(['glab_failed', 'busy', 'confirm_required', 'unknown_draft', 'invalid_argument', 'state_corrupt', 'wrong_host', 'unknown_mr', 'no_host', 'comment_invalid', 'unknown_finding', 'scan_incomplete']);
+const NOTHING_POSTED = new Set(['bridge_outdated', 'glab_failed', 'busy', 'confirm_required', 'unknown_draft', 'invalid_argument', 'state_corrupt', 'wrong_host', 'unknown_mr', 'no_host', 'comment_invalid', 'unknown_finding', 'scan_incomplete']);
 
 const FAILURE_COPY = {
   head_changed: 'the merge request has new commits',
@@ -125,15 +137,22 @@ export function describePostError(e, step) {
   return { kind: 'post_error', code: base.code, step, message: `${lead} Your draft and edits are kept here.`, detail: base.message };
 }
 
-// The follow-up note as it will read on GitLab, or '' when none will be sent with this post.
-export const followUpText = (config, mr, session) => (config?.followUpEnabled && !session?.followUpSent && mr?.author ? renderFollowUp(config.followUpTemplate, mr.author) : '');
+export const ownerName = (mr) => mr?.authorName || mr?.author || 'the author';
 
-// A sentence for the outcome line, or ''.
-export function followUpNote(session, followUp) {
-  if (followUp?.status === 'posted' || followUp?.status === 'already_sent') session.followUpSent = true;
-  if (followUp?.status === 'posted') return ` Follow-up message posted, mentioning @${followUp.author}.`;
-  return followUp?.status === 'failed' ? ' The follow-up message was not posted; it is tried again the next time you post a comment on this commit.' : '';
-}
+// The thread to reply in: the one recorded with the review (where the link was first found), else where it was found now.
+export const threadOf = (mr) => slackThread(mr?.review?.slack) ?? slackThread(mr?.slack);
+
+// The Slack reply as it will read, or '' when this post will not send one.
+export const followUpText = (config, mr) => (config?.followUpEnabled && mr?.review?.notify !== 'sent' && threadOf(mr) ? renderFollowUp(config.followUpTemplate, `@${ownerName(mr)}`) : '');
+
+const NOTIFY_COPY = {
+  sent: ['ok', 'Follow-up sent to the Slack thread.'],
+  no_thread: ['info', 'No Slack follow-up: this merge request was not found in a Slack channel, so there is no thread to reply in.'],
+  owner_not_found: ['warn', 'Slack follow-up not sent: the merge request author could not be matched to one Slack user. Nothing was posted to GitLab in its place.'],
+  failed: ['warn', 'Slack follow-up not sent. Send it again below; review comments are not posted again.'],
+  unrecorded: ['warn', 'The follow-up is in the Slack thread, but the bridge could not record it. Retry below to record it; the message is not sent again.'],
+};
+export const notifyNotice = (status, detail = '') => (NOTIFY_COPY[status] ? { status, tone: NOTIFY_COPY[status][0], text: `${NOTIFY_COPY[status][1]}${detail ? ` ${detail}` : ''}` } : null);
 
 export function applyPostResults(session, results) {
   for (const r of results) session.results.set(r.findingId, r);
@@ -168,6 +187,8 @@ const ERROR_COPY = {
   claude_not_signed_in: ['claude_not_signed_in', 'Claude is not signed in on this machine. Run claude auth login in a terminal, then retry.'],
   state_corrupt: ['state_corrupt', 'The bridge state file was damaged and has been moved aside. Retry to start from an empty state; earlier drafts are gone.'],
   scan_incomplete: ['scan_incomplete', 'Too many existing comments to check for duplicates, so nothing was posted. Copy the comments and post them manually in GitLab.'],
+  bridge_outdated: ['bridge_outdated', 'The bridge that is running is older than this page and would post the follow-up as a GitLab comment. Quit and reopen Claude Desktop, then post again.'],
+  unknown_review: ['unknown_review', 'The bridge has no record of a review for that commit.'],
   comment_invalid: ['comment_invalid', `A comment is empty or longer than ${COMMENT_MAX} characters.`],
 };
 

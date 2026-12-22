@@ -37,7 +37,7 @@ test('doctor on a healthy install runs the real bridge handshake and lists what 
   assert.match(r.out, /\[PASS\] Installed version: 1\.0\.0/);
   assert.match(r.out, /\[PASS\] Installed files: \d+ files match manifest\.json sha256/);
   assert.match(r.out, /\[PASS\] Claude Desktop config entry: present, unchanged since install/);
-  assert.match(r.out, /\[PASS\] Bridge handshake: 11 tools, bridge version 1\.0\.0/);
+  assert.match(r.out, /\[PASS\] Bridge handshake: 12 tools, bridge version 1\.0\.0/);
   assert.match(r.out, /\[PASS\] Claude as the bridge sees it: signed in, organization "Synthetic Org"/);
   assert.match(r.out, /\[PASS\] glab as the bridge sees it: signed in to gitlab\.example\.com/);
   assert.match(r.out, /\[WARN\] Artifact and Slack consent: cannot be checked from here/);
@@ -141,5 +141,5 @@ test('a bridge that exposes a tool outside the contract fails the handshake chec
   const r = await sb.run(extra, ['doctor']);
   assert.equal(r.code, 1);
   assert.match(r.out, /\[FAIL\] Bridge handshake: tool list differs from the contract; unexpected run_shell/);
-  assert.equal(CONTRACT_TOOLS.length, 11);
+  assert.equal(CONTRACT_TOOLS.length, 12);
 });

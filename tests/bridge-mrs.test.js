@@ -34,11 +34,11 @@ describe('resolve_mrs and plan_review', () => {
     const r = await server.ok('resolve_mrs', { urls: [MR_URL, `${MR_URL}/diffs`, `${MR_URL}#note_1`] });
     assert.equal(r.mrs.length, 1);
     assert.deepEqual(r.mrs[0], {
-      id: 'acme/web!7', url: MR_URL, host: HOST, projectPath: 'acme/web', iid: 7, title: 'Add cart hook', author: 'dev-a',
-      assignees: ['dev-b'], sourceBranch: 'feature/cart', targetBranch: 'main', state: 'opened', draft: false, headSha: 'a'.repeat(40),
+      id: 'acme/web!7', url: MR_URL, host: HOST, projectPath: 'acme/web', iid: 7, projectId: 42, title: 'Add cart hook', author: 'dev-a', authorName: 'Dev A',
+      assignees: ['dev-b'], sourceBranch: 'feature/cart', targetBranch: 'main', state: 'opened', draft: false, headSha: 'a'.repeat(40), review: { status: 'new' },
     });
-    assert.equal(env.glabLog().filter((l) => l.argv[0] === 'api').length, 1);
-    assert.deepEqual(env.glabLog()[0].argv, ['api', '--hostname', HOST, MR_API]);
+    // One read of the signed-in account (it scopes the review history), then one per merge request.
+    assert.deepEqual(env.glabLog().filter((l) => l.argv[0] === 'api').map((l) => l.argv), [['api', '--hostname', HOST, 'user'], ['api', '--hostname', HOST, MR_API]]);
   });
 
   it('reports a failed lookup per url without leaking glab output', async () => {

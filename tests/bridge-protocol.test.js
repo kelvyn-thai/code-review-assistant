@@ -4,7 +4,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { assertSafeGlabArgv, HOST, makeEnv, skillFile, startServer } from './fixtures/bridge/harness.mjs';
 
-const CONTRACT_TOOLS = ['bridge_status', 'get_config', 'save_config', 'resolve_mrs', 'discover_skills', 'plan_review', 'review_start', 'review_status', 'review_cancel', 'save_draft', 'post_draft'];
+const CONTRACT_TOOLS = ['bridge_status', 'get_config', 'save_config', 'resolve_mrs', 'discover_skills', 'plan_review', 'review_start', 'review_status', 'review_cancel', 'save_draft', 'post_draft', 'mark_notified'];
 
 describe('bridge MCP protocol', () => {
   let env;

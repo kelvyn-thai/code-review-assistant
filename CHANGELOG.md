@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.0]
+
+- Fixed: the follow-up message is no longer posted as a GitLab comment. After all selected review comments are posted, it is sent as a reply in the Slack thread where the merge request link was found, and it mentions the merge request author by their Slack user. Inline review comments on GitLab are unchanged.
+- The default message is now "Hi @owner, I've left some friendly feedback on your MR. Kindly review it when you have a chance. Thank you!". Use `{{owner}}` in Settings for the mention; a saved `{{author_username}}` still works, and a saved copy of the old default becomes the new one.
+- If Slack does not accept the reply, **Send Slack follow-up** sends it again without posting anything to GitLab. It is sent once per commit, and never falls back to a GitLab comment. A merge request added by pasting a link has no Slack thread, so it gets no follow-up.
+- Review history is kept on your machine (`reviews.json` next to the bridge config), per GitLab account, host, project, merge request and head commit. Rows show New, Updated (new commits since your review) or Reviewed. A review counts only when every comment you selected was posted.
+- The list shows New and Updated merge requests by default. **Show** switches between Pending review, Reviewed and All. Review checked skips merge requests already reviewed at their current commit, and Run review asks first.
+- New bridge tool `mark_notified` (12 tools). The page now also uses the Slack tools `slack_search_users` and `slack_send_message`, so Claude asks for consent again.
+
 ## [1.4.0]
 
 - Review draft: each comment can be collapsed to its checkbox, severity and location, and expanded again. Edits and ticks are kept.

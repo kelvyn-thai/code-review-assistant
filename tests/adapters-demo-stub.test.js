@@ -15,7 +15,7 @@ test('demo stub mirrors the observed runtime shapes for listTools and describeTo
   const { servers } = await mcp.listTools();
   assert.deepEqual(Object.keys(servers[0]).sort(), ['authStatus', 'server', 'tools']);
   const writes = servers[1].tools.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name).sort();
-  assert.equal(writes.join(), 'post_draft,review_cancel,review_start,save_config,save_draft');
+  assert.equal(writes.join(), 'mark_notified,post_draft,review_cancel,review_start,save_config,save_draft');
   const d = await mcp.describeTool('Slack', 'slack_read_channel');
   assert.deepEqual(Object.keys(d).sort(), ['annotations', 'description', 'inputSchema', 'name']);
 });
