@@ -5,7 +5,7 @@
     "method": "src/adapters/connector.js forwards the caller's server, tool and input to the runtime and names none itself. The Slack adapter (src/adapters/slack.js) and the bridge client (src/adapters/bridge.js) are the only callers. tests/page-main.test.js drives the page against the demo runtime through find, select, plan, review, a batch review of a checked merge request, post, and Settings (open, discover skills, save config), then asserts that every tool listed under uses was recorded as called. Literal calls elsewhere in src/ are checked at their call sites.",
     "evidence": "tests/page-main.test.js",
     "uses": [
-      "mcp:Slack/slack_search_channels",
+      "mcp:Slack/slack_list_user_channels",
       "mcp:Slack/slack_read_channel",
       "mcp:host:cra-bridge/bridge_status",
       "mcp:host:cra-bridge/get_config",
