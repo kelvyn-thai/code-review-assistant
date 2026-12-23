@@ -249,6 +249,17 @@ The standard product lifecycle is:
 
 **Research → Design → Approval → Implementation → Independent Review → Visual QA → Release → Maintenance.**
 
+## 13. Scope Control
+
+Never expand the scope without my approval.
+
+- Follow the original requirements strictly.
+- Do not introduce new requirements, features, benchmarks or investigations of unrelated issues without approval.
+- Report improvements outside the scope as optional recommendations and wait for my decision.
+- Prefer the simplest solution that satisfies the acceptance criteria.
+- Avoid unnecessary experiments, repeated model calls and excessive token consumption.
+- Do not turn a targeted bug fix into a broader engineering initiative: fix it, complete the regression verification, report the results and wait for my release approval.
+
 ## UI Verification Gate
 
 Passing tests do not mean the UI works.
