@@ -197,12 +197,12 @@ export function renderDetail(root, ctx, handlers) {
     notice ? h('p', { class: `banner ${notice.tone}`, role: 'status', text: notice.text }) : null,
     reviewed && mr.review.notify === 'pending' && ctx.canNotify ? h('button', { type: 'button', class: 'btn', 'data-focus': 'notify', disabled: session.notifying, on: { click: handlers.onNotify } }, session.notifying ? 'Sending…' : 'Send Slack follow-up') : null) : null;
 
-  root.replaceChildren(...[head, controls, runNote, account_, skills, history, progress, error, postError, hasDraft ? renderDraft(session, handlers, ui, refs) : null].filter(Boolean));
+  root.replaceChildren(...[head, controls, runNote, account_, skills, history, progress, error, postError, hasDraft ? renderDraft(session, handlers, ui, refs, ctx.canSave) : null].filter(Boolean));
   if (hasDraft) updateCounts(refs, session);
   return refs;
 }
 
-function renderDraft(session, handlers, ui, refs) {
+function renderDraft(session, handlers, ui, refs, canSave) {
   const { main, suggestions } = groupFindings(session.draft.findings);
   refs.marks = [];
   ui.collapsed ??= new Set();
@@ -212,9 +212,13 @@ function renderDraft(session, handlers, ui, refs) {
   refs.ready = h('span', { class: 'count', role: 'status' });
   refs.post = h('button', { type: 'button', class: 'btn primary', 'data-focus': 'post', on: { click: handlers.onPost } });
   refs.copyMsg = h('span', { class: 'muted small', role: 'status' });
+  // Exports take every finding as it stands, ticked or not. They only read the draft.
+  refs.exportMsg = h('span', { class: 'muted small', role: 'status' });
+  const exportBtn = (key, label, run) => h('button', { type: 'button', class: 'btn small', 'data-focus': key, disabled: !session.draft.findings.length, on: { click: async () => { refs.exportMsg.textContent = (await run?.()) ?? ''; } } }, label);
   const outcome = session.outcome;
   return h('section', { class: 'draft', 'aria-labelledby': 'draft-h' },
-    h('div', { class: 'draft-head' }, h('h3', { id: 'draft-h', tabindex: '-1', 'data-focus-fallback': '', text: 'Review draft' }), h('label', { class: 'select-all' }, refs.all, ' Select all'), refs.ready),
+    h('div', { class: 'draft-head' }, h('h3', { id: 'draft-h', tabindex: '-1', 'data-focus-fallback': '', text: 'Review draft' }), h('label', { class: 'select-all' }, refs.all, ' Select all'), refs.ready,
+      h('span', { class: 'export' }, exportBtn('copy-all', 'Copy all comments', handlers.onCopyAll), canSave ? exportBtn('export-md', 'Export Markdown', handlers.onExport) : null, refs.exportMsg)),
     outcome ? h('p', { class: `banner ${outcome.tone}`, role: 'status', tabindex: '-1', 'data-outcome': '', text: outcome.text }) : null,
     note ? h('p', { class: 'muted', text: note }) : null,
     limits.map((l) => h('p', { class: 'muted', text: l })),

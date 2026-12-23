@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.6.0]
+
+- Review draft: **Copy all comments** and **Export Markdown** next to the Review draft heading. Both give one Markdown brief with every finding, ticked or not: the merge request, branches, author and reviewed commit, then severity, file, line, issue, recommendation, evidence and your latest comment text for each. It is written to be pasted into Claude Code or Codex to fix the findings.
+- Exporting only reads the draft. It posts nothing, calls no tool and does not change the review status.
+- The page declares the `downloads` capability to save the file; where a view cannot save files, only Copy all comments is shown.
+
 ## [1.5.0]
 
 - Fixed: the follow-up message is no longer posted as a GitLab comment. After all selected review comments are posted, it is sent as a reply in the Slack thread where the merge request link was found, and it mentions the merge request author by their Slack user. Inline review comments on GitLab are unchanged.

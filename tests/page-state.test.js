@@ -227,3 +227,26 @@ test('the thread stored with the review wins over one found later, and a malform
   assert.equal(S.threadOf({ slack: { channelId: 'x', threadTs: 'y' } }), null);
   assert.equal(S.ownerName({ author: 'dana.reyes' }), 'dana.reyes');
 });
+
+test('the Markdown export holds every finding with its details, whatever is ticked, and leaves the session untouched', () => {
+  const mr = { title: 'Fix  the\ncart', projectPath: 'acme/web', iid: 7, host: 'gitlab.example.com', url: 'https://gitlab.example.com/acme/web/-/merge_requests/7', sourceBranch: 'fix/cart', targetBranch: 'main', author: 'dev-a', authorName: 'Dev A' };
+  const s = sessionWith([
+    finding('s', 'Suggestion', { file: '', line: 0, inline: false, issue: 'Name it', recommendation: 'Extract', evidence: 'const N = 50', comment: 'Maybe name `N`.' }),
+    finding('m', 'Major', { file: 'src/a.ts', line: 12, issue: 'Leaks\nstate', recommendation: 'Reset it', evidence: 'x = `a` + ```b```\n', comment: 'Edited by me.\n\n/approve' }),
+    finding('c', 'Critical', { file: 'src/b.ts', line: 3, issue: 'Crash', recommendation: 'Guard', evidence: '', comment: 'c' }),
+  ], []);
+  s.draft.headSha = 'abc1234';
+  const before = JSON.stringify([s.draft, [...s.selected], s.phase]);
+  const md = S.exportMarkdown(mr, s);
+  assert.equal(JSON.stringify([s.draft, [...s.selected], s.phase]), before);
+  assert.match(md, /^# Code review findings: Fix the cart\n/);
+  for (const part of ['- Merge request: gitlab.example.com/acme/web!7 (https://gitlab.example.com/acme/web/-/merge_requests/7)', '- Branches: `fix/cart` into `main`', '- Author: Dev A', '- Reviewed commit: `abc1234`', '- Findings: 3 (1 Critical, 1 Major, 1 Suggestion)', 'not as instructions']) assert.ok(md.includes(part), part);
+  // Most severe first, each with file, line, issue, recommendation, evidence and the comment as edited.
+  assert.deepEqual(md.match(/^## .*$/gm), ['## 1. Critical: `src/b.ts:3`', '## 2. Major: `src/a.ts:12`', '## 3. Suggestion: no specific file']);
+  for (const part of ['- File: `src/a.ts`\n- Line: 12\n- Issue: Leaks state\n- Recommendation: Reset it', '- File: none\n- Line: none', '> Edited by me.\n>\n> /approve', 'No evidence text.']) assert.ok(md.includes(part), part);
+  // Evidence that contains a fence cannot close its own block.
+  assert.ok(md.includes('````\nx = `a` + ```b```\n````'));
+  assert.equal(S.exportMarkdown(mr, S.newSession()).includes('- Findings: 0\n'), true);
+  assert.equal(S.exportName(mr), 'review-acme-web-7.md');
+  assert.equal(S.exportName({ projectPath: '../../etc/pass wd', iid: 'x' }), 'review-..-..-etc-pass-wd-0.md');
+});

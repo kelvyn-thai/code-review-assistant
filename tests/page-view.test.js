@@ -403,6 +403,30 @@ test('Copy comments shows its result next to the button as a status', async () =
   assert.equal(refs.copyMsg.textContent, 'Comments copied.');
 });
 
+test('Copy all comments and Export Markdown sit in the draft heading, report their result, and need a draft with findings', async () => {
+  const root = new Node('section');
+  const ran = [];
+  const on = { ...handlers, onCopyAll: async () => (ran.push('copy'), 'All comments copied as Markdown.'), onExport: async () => (ran.push('export'), 'Markdown file saved.') };
+  const refs = renderDetail(root, { mr, session: draftSession(), profiles, profile: 'frontend', ui: {}, canSave: true }, on);
+  const head = root.find((n) => n.className === 'draft-head')[0];
+  const btn = (text) => head.find((n) => n.tag === 'button' && n.textContent === text)[0];
+  assert.equal(refs.exportMsg.attrs.role, 'status');
+  await btn('Copy all comments').handlers.click[0]();
+  assert.equal(refs.exportMsg.textContent, 'All comments copied as Markdown.');
+  await btn('Export Markdown').handlers.click[0]();
+  assert.deepEqual([ran, refs.exportMsg.textContent], [['copy', 'export'], 'Markdown file saved.']);
+
+  // No way to save a file in this view: the copy stays, the export is not offered.
+  renderDetail(root, { mr, session: draftSession(), profiles, profile: 'frontend', ui: {} }, on);
+  const texts = root.find((n) => n.className === 'draft-head')[0].find((n) => n.tag === 'button').map((n) => n.textContent);
+  assert.deepEqual(texts, ['Copy all comments']);
+
+  const empty = draftSession();
+  empty.draft = { ...empty.draft, findings: [] };
+  renderDetail(root, { mr, session: empty, profiles, profile: 'frontend', ui: {}, canSave: true }, on);
+  assert.deepEqual(root.find((n) => n.className === 'draft-head')[0].find((n) => n.tag === 'button').map((n) => n.disabled), [true, true]);
+});
+
 test('failed comments show readable text, not the raw code', () => {
   const s = draftSession();
   s.results.set('f1', { findingId: 'f1', status: 'failed', error: 'head_changed' });
