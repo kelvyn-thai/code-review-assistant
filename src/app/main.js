@@ -74,6 +74,11 @@ const syncReviewChecked = () => {
   $('review-checked').hidden = n === 0;
   $('review-checked').disabled = app.runningChecked;
   $('review-checked').textContent = `Review checked (${n})`;
+  const mine = filterByAssignee(app.mrs, app.prefs.assignee);
+  for (const mode of HISTORY_FILTERS) {
+    $(`history-${mode}`).setAttribute('aria-pressed', String(mode === app.history));
+    $(`history-${mode}-n`).textContent = filterByHistory(mine, mode).length;
+  }
 };
 
 const renderAll = () => preserveFocus($('detail'), drawAll);
@@ -600,7 +605,7 @@ async function start() {
     }
     renderAll();
   });
-  $('history').addEventListener('change', (e) => { app.history = HISTORY_FILTERS.includes(e.target.value) ? e.target.value : 'pending'; renderAll(); });
+  for (const mode of HISTORY_FILTERS) $(`history-${mode}`).addEventListener('click', () => { app.history = mode; renderAll(); });
   $('find-form').addEventListener('submit', findFromSlack);
   $('manual-form').addEventListener('submit', (e) => { e.preventDefault(); const text = $('manual').value; resolveAndAdd(extractMrUrls(text), '', countOtherLinks(text)); });
   $('settings-btn').addEventListener('click', openSettings);

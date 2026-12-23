@@ -54,7 +54,7 @@ export function renderBanner(root, notices, handlers) {
 export function renderList(root, { mrs, visible, selectedId, checked, sessions }, handlers) {
   const ul = root;
   if (!visible.length) {
-    ul.replaceChildren(h('li', { class: 'empty' }, mrs.length ? 'No merge requests match these filters. Change Show or Assignee to see the rest.' : 'No merge requests yet. Find them in a Slack channel, or paste links in the box above.'));
+    ul.replaceChildren(h('li', { class: 'empty' }, mrs.length ? 'No merge requests match these filters. Change Show or Assignee to see the rest.' : 'No merge requests yet. Find them in a Slack channel, or paste links in the Merge request links box.'));
     return;
   }
   ul.replaceChildren(...visible.map((mr) => {
