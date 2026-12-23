@@ -209,27 +209,17 @@ test('object messages keep their thread, a reply keeps its parent thread, and te
   assert.equal(parseMessages({ messages: `${TRANSCRIPT}\n=== Message from X (U0XXXXXXXX1) at now ===\n> ${U2}` }).messages.length, 1);
 });
 
-const owner = (reply, input) => {
-  const calls = [];
-  const client = slackClient(async (server, tool, args) => { calls.push([server, tool, args]); return typeof reply === 'function' ? reply() : reply; });
-  return client.findOwner(input).then((id) => ({ id, calls }));
-};
-
-test('the owner is the poster when the names match, else exactly one search hit that names the author, else nobody', async () => {
-  const dana = { id: 'U0DANA00001', name: 'Dana Reyes', email: 'dana.reyes@example.com' };
-  assert.deepEqual(await owner(null, { poster: dana, author: 'dreyes', authorName: 'dana reyes' }), { id: 'U0DANA00001', calls: [] });
-  assert.equal((await owner(null, { poster: { ...dana, name: 'D.' }, author: 'dana.reyes', authorName: '' })).id, 'U0DANA00001');
-
-  const searched = await owner({ results: 'Lee Tran (U0LEE000003) lee@example.com' }, { poster: dana, author: 'lee.tran', authorName: 'Lee Tran' });
-  assert.equal(searched.id, 'U0LEE000003');
-  assert.deepEqual(searched.calls, [['Slack', 'slack_search_users', { query: 'Lee Tran' }]]);
-
-  const lee = { poster: null, author: 'lee.tran', authorName: 'Lee Tran' };
-  assert.equal((await owner({ results: 'Lee Tran (U0LEE000003), Lee Tran (U0LEE000004)' }, lee)).id, null);
-  assert.equal((await owner({ results: 'Leigh Trang (U0LEE000003)' }, lee)).id, null);
-  assert.equal((await owner({ results: 'Lee Tran UNDEFINED WORKSPACE' }, lee)).id, null);
-  assert.equal((await owner('No users found.', lee)).id, null);
-  assert.deepEqual(await owner(null, { poster: null, author: '', authorName: '' }), { id: null, calls: [] });
+test('a link repeated in a thread reply still belongs to the sender of the earliest message, in either listing order', () => {
+  const root = { ts: '1700000100.000100', user: 'U0ROOT00001', text: U1 };
+  const reply = { ts: '1700000200.000200', thread_ts: '1700000100.000100', user: 'U0REPLY0002', text: `again ${U1}` };
+  // A reply in an older thread is still later than this top-level post.
+  const top = { ts: '1700000150.000100', user: 'U0TOP000003', text: U2 };
+  const late = { ts: '1700000300.000100', thread_ts: '1700000050.000100', user: 'U0LATE00004', text: U2 };
+  for (const list of [[root, reply, top, late], [late, top, reply, root]]) {
+    const { sources } = mrUrlsFromMessages(parseMessages({ messages: list }).messages, {});
+    assert.deepEqual([sources.get(U1).poster.id, sources.get(U1).threadTs], ['U0ROOT00001', '1700000100.000100']);
+    assert.deepEqual([sources.get(U2).poster.id, sources.get(U2).threadTs], ['U0TOP000003', '1700000150.000100']);
+  }
 });
 
 test('the reply goes to the thread with the known arguments, and a non-Slack thread is never sent', async () => {

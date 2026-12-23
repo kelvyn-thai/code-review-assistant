@@ -186,7 +186,7 @@ test('confirm dialog names the MR, the count and split, and says nothing is appr
 
 test('the confirmation shows the Slack reply with the owner name, and leaves it out when off, already sent or without a thread', () => {
   const dialog = new Node('dialog');
-  const found = { ...mr, author: 'dana.reyes', authorName: 'Dana Reyes', slack: { channelId: 'C0123456789', threadTs: '1700000100.000100' } };
+  const found = { ...mr, author: 'dana.reyes', authorName: 'Dana Reyes', slack: { channelId: 'C0123456789', threadTs: '1700000100.000100', poster: { id: 'U0DANA00001', name: 'Dana Reyes' } } };
   const on = { followUpEnabled: true, followUpTemplate: 'Thanks {{owner}}' };
   const text = followUpText(on, found);
   assert.equal(text, 'Thanks @Dana Reyes');
@@ -198,7 +198,8 @@ test('the confirmation shows the Slack reply with the owner name, and leaves it 
   assert.equal(followUpText({ ...on, followUpEnabled: false }, found), '');
   assert.equal(followUpText(on, { ...found, review: { status: 'reviewed', notify: 'sent' } }), '');
   assert.equal(followUpText(on, { ...found, slack: null }), '');
-  assert.equal(followUpText(on, { ...found, slack: null, review: { status: 'updated', slack: found.slack } }), 'Thanks @Dana Reyes');
+  // A stored thread without the message found now has no known sender, so no reply is promised.
+  assert.equal(followUpText(on, { ...found, slack: null, review: { status: 'updated', slack: found.slack } }), '');
   renderConfirm(dialog, { mr: found, summary: { count: 3, inline: 2, mrLevel: 1 }, followUp: '' }, handlers);
   assert.equal(/Slack|follow-up/.test(dialog.textContent), false);
   assert.equal(dialog.children.includes(null), false);
@@ -245,7 +246,7 @@ test('a reviewed merge request says so, and offers to send the Slack reply only 
 
   draw({ status: 'updated' }, {}, { ...newSession(), notice: notifyNotice('owner_not_found') });
   assert.equal(root.textContent.includes('Reviewed at this commit'), false);
-  assert.match(root.textContent, /could not be matched to one Slack user/);
+  assert.match(root.textContent, /or its sender, could not be identified/);
 });
 
 test('settings can turn the follow-up off and edit its message', () => {

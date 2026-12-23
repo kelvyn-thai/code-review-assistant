@@ -226,7 +226,25 @@ test('the thread stored with the review wins over one found later, and a malform
   assert.deepEqual(S.threadOf({ slack: { ...now, poster: {} }, review: { slack: stored } }), stored);
   assert.deepEqual(S.threadOf({ slack: { ...now, poster: {} }, review: { status: 'new' } }), now);
   assert.equal(S.threadOf({ slack: { channelId: 'x', threadTs: 'y' } }), null);
-  assert.equal(S.ownerName({ author: 'dana.reyes' }), 'dana.reyes');
+});
+
+test('the mention is the Slack sender of the message, whatever the GitLab author is called', () => {
+  const slack = { channelId: 'C0123456789', threadTs: '1700000100.000100', poster: { id: 'U0LONG00001', name: 'long.tt', email: '' } };
+  const mr = { id: 'acme/web!7', author: 'longtt97', authorName: 'Long T', assignees: ['longtt97'], slack };
+  assert.equal(S.senderOf(mr), 'U0LONG00001');
+  assert.equal(S.ownerName(mr), 'long.tt');
+  assert.equal(S.followUpText({ followUpEnabled: true, followUpTemplate: 'Hi {{owner}}' }, mr), 'Hi @long.tt');
+  assert.deepEqual(S.filterByAssignee([mr], 'longtt97'), [mr]);
+  // The same thread stored with the review is still that sender's thread.
+  assert.equal(S.senderOf({ ...mr, review: { slack: { channelId: slack.channelId, threadTs: slack.threadTs } } }), 'U0LONG00001');
+
+  // Nobody is mentioned when the sender is not known for the thread replied to.
+  assert.equal(S.senderOf({ ...mr, slack: { ...slack, poster: { id: 'long.tt', name: 'long.tt' } } }), null);
+  assert.equal(S.senderOf({ ...mr, slack: { ...slack, poster: undefined } }), null);
+  assert.equal(S.senderOf({ ...mr, slack: null, review: { slack: { channelId: slack.channelId, threadTs: slack.threadTs } } }), null);
+  assert.equal(S.senderOf({ ...mr, review: { slack: { channelId: slack.channelId, threadTs: '1600000000.000100' } } }), null);
+  assert.equal(S.senderOf({ ...mr, slack: null }), null);
+  assert.equal(S.followUpText({ followUpEnabled: true, followUpTemplate: 'Hi {{owner}}' }, { ...mr, slack: null }), '');
 });
 
 test('the Markdown export holds every finding with its details, whatever is ticked, and leaves the session untouched', () => {
