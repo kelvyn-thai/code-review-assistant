@@ -1,5 +1,5 @@
 import { DEFAULT_FOLLOW_UP, FOLLOW_UP_MAX } from '../core/follow-up.js';
-import { REVIEW_STATUS, HISTORY_STATUS, historyOf, ownerName, REPO_URL, COMMENT_MAX, groupFindings, fileLabel, findingName, elapsedLabel, mrLabel, commentProblem, commentProblems, isPosted, openFindings, failureText, accountLine, postableIds, dropNote, isSafeLink, statusOf } from './state.js';
+import { REVIEW_STATUS, HISTORY_STATUS, historyOf, ownerName, REPO_URL, COMMENT_MAX, groupFindings, fileLabel, findingName, elapsedLabel, commentProblem, commentProblems, isPosted, openFindings, failureText, accountLine, postableIds, dropNote, isSafeLink, statusOf, selectedFindings } from './state.js';
 
 let doc = globalThis.document;
 export const useDocument = (d) => { doc = d; };
@@ -54,25 +54,23 @@ export function renderBanner(root, notices, handlers) {
 export function renderList(root, { mrs, visible, selectedId, checked, sessions }, handlers) {
   const ul = root;
   if (!visible.length) {
-    ul.replaceChildren(h('li', { class: 'empty' }, mrs.length ? 'No merge requests match these filters. Change Show or Assignee to see the rest.' : 'No merge requests yet. Find them in a Slack channel, or paste links in the Merge request links box.'));
+    ul.replaceChildren(h('li', { class: 'empty' }, mrs.length ? 'No merge requests match these filters. Change Show or Assignee to see the rest.' : 'No merge requests yet. Find them in a Slack channel, or paste links in the Add merge request links box.'));
     return;
   }
   ul.replaceChildren(...visible.map((mr) => {
     // What this page is doing with the merge request wins; otherwise the row shows the saved history.
     const live = statusOf(sessions.get(mr.id));
     const [status, cls] = live === 'not_reviewed' ? [HISTORY_STATUS[historyOf(mr)], `history-${historyOf(mr)}`] : [REVIEW_STATUS[live], `review-${live}`];
-    const assignee = mr.assignees?.length ? mr.assignees.join(', ') : 'unassigned';
-    return h('li', { class: `row${mr.id === selectedId ? ' is-selected' : ''}` },
+    // Two lines only: branches and people are in the review header.
+    return h('li', { class: `row${mr.id === selectedId ? ' is-selected' : ''}`, 'data-status': live === 'not_reviewed' ? historyOf(mr) : live },
       h('input', { type: 'checkbox', class: 'row-check', checked: checked.has(mr.id), 'aria-label': `Select !${mr.iid} ${mr.title} for review`, 'data-focus': `check-${mr.id}`, on: { change: (e) => handlers.onCheck(mr.id, e.target.checked) } }),
-      h('button', { type: 'button', class: 'row-main', 'aria-current': mr.id === selectedId ? 'true' : null, 'data-focus': `row-${mr.id}`, on: { click: () => handlers.onSelect(mr.id) } },
+      h('button', { type: 'button', class: 'row-main', title: mr.title, 'aria-current': mr.id === selectedId ? 'true' : null, 'data-focus': `row-${mr.id}`, on: { click: () => handlers.onSelect(mr.id) } },
         h('span', { class: 'row-title', text: mr.title }),
-        h('span', { class: 'row-meta' }, h('span', { class: 'mono', text: `${mr.projectPath} !${mr.iid}` }), ` · ${mr.sourceBranch} → ${mr.targetBranch}`),
-        h('span', { class: 'row-meta', text: `${mr.author || 'unknown author'} · ${assignee}` }),
-        h('span', { class: 'row-chips' },
-          chip(STATE_LABEL[mr.state] ?? mr.state ?? 'Unknown', `state-${mr.state}`),
+        h('span', { class: 'row-meta' },
+          h('span', { class: 'row-where' }, h('span', { class: 'mono', text: `${mr.projectPath} !${mr.iid}` }), ` · ${mr.author || 'unknown author'}`),
+          mr.state && mr.state !== 'opened' ? chip(STATE_LABEL[mr.state] ?? mr.state, `state-${mr.state}`) : null,
           mr.draft ? chip('Draft', 'state-draft') : null,
-          chip(`${status.mark} ${status.label}`, cls)),
-      ));
+          chip(`${status.mark} ${status.label}`, cls))));
   }));
 }
 
@@ -83,17 +81,23 @@ function findingItem(f, session, handlers, ui, refs) {
   const locked = isPosted(session, f.id);
   const noteId = `note-${f.id}`;
   const note = h('p', { class: 'field-note small', id: noteId });
-  const text = h('textarea', { class: 'comment', rows: 4, 'data-focus': `comment-${f.id}`, 'aria-label': `Comment for ${name}`, 'aria-describedby': noteId, value: f.comment ?? '', readOnly: locked, on: { input: (e) => handlers.onEdit(f.id, e.target.value), change: () => handlers.onCommit?.() } });
+  const text = h('textarea', { class: 'comment', rows: 3, 'data-focus': `comment-${f.id}`, 'aria-label': `Comment for ${name}`, 'aria-describedby': noteId, value: f.comment ?? '', readOnly: locked, on: { input: (e) => handlers.onEdit(f.id, e.target.value), change: () => handlers.onCommit?.() } });
   const body = h('div', { class: 'finding-body', hidden: ui.collapsed.has(f.id) });
-  const fold = h('button', { type: 'button', class: 'btn small', 'data-focus': `fold-${f.id}`, 'aria-label': `Details for ${name}`, on: { click: () => setFolded(!body.hidden) } });
+  // A collapsed card still says what the comment is about.
+  const preview = h('p', { class: 'preview small muted' });
+  const fold = h('button', { type: 'button', class: 'btn small', 'data-focus': `fold-${f.id}`, on: { click: () => setFolded(!body.hidden) } });
   const setFolded = (on) => {
     body.hidden = on;
+    preview.hidden = !on;
+    preview.textContent = on ? String(f.comment ?? '').replace(/\s+/g, ' ').trim() : '';
     fold.textContent = on ? 'Expand' : 'Collapse';
+    fold.setAttribute('aria-label', `${fold.textContent} ${name}`);
     fold.setAttribute('aria-expanded', String(!on));
     if (on) ui.collapsed.add(f.id); else ui.collapsed.delete(f.id);
   };
   setFolded(ui.collapsed.has(f.id));
   refs.marks.push(() => {
+    item.setAttribute('data-on', String(session.selected.has(f.id)));
     const problem = session.selected.has(f.id) && !locked ? commentProblem(f.comment) : '';
     // A problem blocks posting, so it must not stay hidden inside a collapsed card.
     if (problem && body.hidden) setFolded(false);
@@ -102,13 +106,14 @@ function findingItem(f, session, handlers, ui, refs) {
     note.className = `field-note small${problem ? ' invalid' : ''}`;
     if (problem) text.setAttribute('aria-invalid', 'true'); else text.removeAttribute?.('aria-invalid');
   });
-  const item = h('li', { class: 'finding' },
+  const item = h('li', { class: 'finding', 'data-sev': String(f.severity).toLowerCase() },
     h('div', { class: 'finding-head' },
       h('input', { type: 'checkbox', checked: session.selected.has(f.id), disabled: locked, 'aria-label': `Include ${name}`, 'data-focus': `finding-${f.id}`, on: { change: (e) => handlers.onToggle(f.id, e.target.checked) } }),
       chip(`${SEVERITY_MARK[f.severity] ?? ''} ${f.severity}`.trim(), `sev-${String(f.severity).toLowerCase()}`),
       chip(label, 'loc mono'),
       result ? resultChip(result) : null,
       fold),
+    preview,
     body);
   body.append(...[
     text,
@@ -117,13 +122,14 @@ function findingItem(f, session, handlers, ui, refs) {
     f.originalComment && f.originalComment !== f.comment && !locked
       ? h('button', { type: 'button', class: 'btn small', 'data-focus': `restore-${f.id}`, 'aria-label': `Restore original text for ${name}`, on: { click: () => handlers.onRestore?.(f.id) } }, 'Restore original')
       : null,
-    h('div', { class: 'evidence' },
+    // The comment is what gets posted; what backs it up stays closed until asked for.
+    h('details', { class: 'more', open: ui.details.has(f.id), on: { toggle: (e) => { if (e.target.open) ui.details.add(f.id); else ui.details.delete(f.id); } } }, h('summary', { text: 'Details' }), h('div', { class: 'evidence' },
       h('p', {}, h('strong', { text: 'Issue: ' }), f.issue || 'Not provided.'),
       h('p', {}, h('strong', { text: 'Recommendation: ' }), f.recommendation || 'Not provided.'),
       h('p', { class: 'small' }, h('strong', { text: 'Evidence:' })),
       h('pre', { text: f.evidence || 'No evidence text.' }),
       f.related?.length ? h('p', { class: 'small muted', text: `Merged with ${f.related.length} similar ${f.related.length === 1 ? 'finding' : 'findings'}:` }) : null,
-      f.related?.length ? h('ul', { class: 'plain small muted' }, f.related.map((r) => h('li', {}, `${r.severity}, line ${r.line}, ${r.skill || 'unknown skill'}: ${r.issue} ${r.recommendation}`))) : null),
+      f.related?.length ? h('ul', { class: 'plain small muted' }, f.related.map((r) => h('li', {}, `${r.severity}, line ${r.line}, ${r.skill || 'unknown skill'}: ${r.issue} ${r.recommendation}`))) : null)),
   ].filter(Boolean));
   return item;
 }
@@ -138,6 +144,7 @@ export function renderDetail(root, ctx, handlers) {
   const { mr, session, profiles, profile, ui, extraSkills = [], account = null, configDir = '' } = ctx;
   const refs = {};
   if (!mr) {
+    ui.detailFor = null;
     root.replaceChildren(h('div', { class: 'empty' }, 'Select a merge request to review it.'));
     return refs;
   }
@@ -145,10 +152,15 @@ export function renderDetail(root, ctx, handlers) {
   const hasDraft = ['draft', 'posted', 'partial'].includes(session.phase) && session.draft;
   const planned = session.planned;
 
+  const part = (text, cls = '') => h('span', { class: `trunc ${cls}`.trim(), title: text, text });
+  const people = mr.assignees?.length ? mr.assignees.join(', ') : 'none';
   const head = h('div', { class: 'detail-head' },
-    h('h2', {}, isSafeLink(mr.url) ? h('a', { href: mr.url, target: '_blank', rel: 'noopener noreferrer', text: mr.title }) : mr.title),
-    h('div', { class: 'chips' }, chip(mr.sourceBranch, 'branch mono'), h('span', { 'aria-label': 'into', text: '→' }), chip(mr.targetBranch, 'branch mono'), chip(`${mr.projectPath} !${mr.iid}`, 'proj mono'), mr.draft ? chip('Draft', 'state-draft') : null),
-    h('p', { class: 'mr-url small mono' }, isSafeLink(mr.url) ? h('a', { href: mr.url, target: '_blank', rel: 'noopener noreferrer', text: mrLabel(mr) }) : mrLabel(mr)));
+    h('button', { type: 'button', class: 'btn small back', 'data-focus': 'back', on: { click: () => handlers.onBack?.() } }, 'Back to list'),
+    h('div', { class: 'titles' },
+      h('h2', { title: mr.title }, isSafeLink(mr.url) ? h('a', { href: mr.url, target: '_blank', rel: 'noopener noreferrer', text: mr.title }) : mr.title),
+      h('p', { class: 'detail-meta small' }, h('span', { class: 'keep mono', text: `!${mr.iid}` }), part(mr.projectPath, 'mono'), part(mr.sourceBranch, 'mono'), h('span', { class: 'keep', 'aria-label': 'into', text: '→' }), part(mr.targetBranch, 'mono'),
+        mr.state && mr.state !== 'opened' ? chip(STATE_LABEL[mr.state] ?? mr.state, `keep state-${mr.state}`) : null, mr.draft ? chip('Draft', 'keep state-draft') : null),
+      h('p', { class: 'detail-meta small' }, h('span', { class: 'keep', text: 'Author' }), part(mr.author || 'unknown', 'who'), h('span', { class: 'keep', text: '· Assignees' }), part(people, 'who'))));
 
   const profileSelect = h('select', { id: 'profile', disabled: running, on: { change: (e) => handlers.onProfile(e.target.value) } }, profiles.map((p) => h('option', { value: p.value, selected: p.value === profile }, p.label)));
   const skills = h('details', { class: 'skills', open: ui.skillsOpen, on: { toggle: (e) => { ui.skillsOpen = e.target.open; } } },
@@ -197,7 +209,12 @@ export function renderDetail(root, ctx, handlers) {
     notice ? h('p', { class: `banner ${notice.tone}`, role: 'status', text: notice.text }) : null,
     reviewed && mr.review.notify === 'pending' && ctx.canNotify ? h('button', { type: 'button', class: 'btn', 'data-focus': 'notify', disabled: session.notifying, on: { click: handlers.onNotify } }, session.notifying ? 'Sending…' : 'Send Slack follow-up') : null) : null;
 
-  root.replaceChildren(...[head, controls, runNote, account_, skills, history, progress, error, postError, hasDraft ? renderDraft(session, handlers, ui, refs, ctx.canSave) : null].filter(Boolean));
+  const body = h('div', { class: 'detail-body' }, [controls, runNote, account_, skills, history, progress, error, postError, hasDraft ? renderDraft(session, handlers, ui, refs, ctx.canSave) : null]);
+  // The scrolling part is rebuilt on every draw: keep its position unless another merge request was opened.
+  const top = ui.detailFor === mr.id ? [...(root.children ?? [])].find((c) => c.className === 'detail-body')?.scrollTop : 0;
+  ui.detailFor = mr.id;
+  root.replaceChildren(...[head, body, hasDraft ? refs.bar : null].filter(Boolean));
+  if (top) body.scrollTop = top;
   if (hasDraft) updateCounts(refs, session);
   return refs;
 }
@@ -206,30 +223,49 @@ function renderDraft(session, handlers, ui, refs, canSave) {
   const { main, suggestions } = groupFindings(session.draft.findings);
   refs.marks = [];
   ui.collapsed ??= new Set();
+  ui.details ??= new Set();
   refs.all = h('input', { type: 'checkbox', 'data-focus': 'select-all', on: { change: (e) => handlers.onToggleAll?.(e.target.checked) } });
   const note = dropNote(session.draft);
   const limits = session.draft.limitations ?? [];
   refs.ready = h('span', { class: 'count', role: 'status' });
   refs.post = h('button', { type: 'button', class: 'btn primary', 'data-focus': 'post', on: { click: handlers.onPost } });
-  refs.copyMsg = h('span', { class: 'muted small', role: 'status' });
-  // Exports take every finding as it stands, ticked or not. They only read the draft.
+  refs.copyMsg = h('span', { class: 'bar-msg small muted', role: 'status' });
+  refs.copy = h('button', { type: 'button', class: 'btn', 'data-focus': 'copy', on: { click: async () => {
+    const r = await handlers.onCopy?.();
+    if (!r) return;
+    // Also ends an earlier Copied: a refused copy must not keep saying it worked.
+    updateCounts(refs, session);
+    refs.copyMsg.textContent = r.text;
+    refs.copyMsg.className = `bar-msg small ${r.ok ? 'muted' : 'invalid'}`;
+    if (!r.ok) return;
+    refs.copy.textContent = '✓ Copied';
+    refs.copy.className = 'btn is-done';
+    refs.copyTimer = setTimeout(() => updateCounts(refs, session), COPIED_MS);
+    refs.copyTimer.unref?.();
+  } } });
+  // The export takes every finding as it stands, ticked or not. It only reads the draft.
   refs.exportMsg = h('span', { class: 'muted small', role: 'status' });
   const exportBtn = (key, label, run) => h('button', { type: 'button', class: 'btn small', 'data-focus': key, disabled: !session.draft.findings.length, on: { click: async () => { refs.exportMsg.textContent = (await run?.()) ?? ''; } } }, label);
   const outcome = session.outcome;
+  // Pinned under the scrolling draft, so selecting, copying and posting never scroll away.
+  refs.bar = h('div', { class: 'footer-bar' },
+    h('label', { class: 'select-all' }, refs.all, ' Select all'), refs.ready,
+    refs.copyMsg,
+    h('span', { class: 'bar-msg small muted', title: 'Nothing is posted until you confirm.', text: 'Nothing is posted until you confirm.' }),
+    h('div', { class: 'actions' }, refs.copy, refs.post));
   return h('section', { class: 'draft', 'aria-labelledby': 'draft-h' },
-    h('div', { class: 'draft-head' }, h('h3', { id: 'draft-h', tabindex: '-1', 'data-focus-fallback': '', text: 'Review draft' }), h('label', { class: 'select-all' }, refs.all, ' Select all'), refs.ready,
-      h('span', { class: 'export' }, exportBtn('copy-all', 'Copy all comments', handlers.onCopyAll), canSave ? exportBtn('export-md', 'Export Markdown', handlers.onExport) : null, refs.exportMsg)),
+    h('div', { class: 'draft-head' }, h('h3', { id: 'draft-h', tabindex: '-1', 'data-focus-fallback': '', text: 'Review draft' }),
+      canSave ? h('span', { class: 'export' }, refs.exportMsg, exportBtn('export-md', 'Export Markdown', handlers.onExport)) : null),
     outcome ? h('p', { class: `banner ${outcome.tone}`, role: 'status', tabindex: '-1', 'data-outcome': '', text: outcome.text }) : null,
     note ? h('p', { class: 'muted', text: note }) : null,
     limits.map((l) => h('p', { class: 'muted', text: l })),
     main.length ? h('ul', { class: 'findings' }, main.map((f) => findingItem(f, session, handlers, ui, refs))) : h('p', { class: 'muted', text: session.draft.findings.length ? 'Only suggestions were found.' : 'No findings. Nothing to post.' }),
     suggestions.length ? h('details', { class: 'suggestions', open: ui.suggestionsOpen, on: { toggle: (e) => { ui.suggestionsOpen = e.target.open; } } },
       h('summary', { text: `Suggestions (${suggestions.length})` }),
-      h('ul', { class: 'findings' }, suggestions.map((f) => findingItem(f, session, handlers, ui, refs)))) : null,
-    h('div', { class: 'footer-bar' },
-      h('p', { class: 'muted', text: 'Confirm before posting. Nothing is posted until you confirm.' }),
-      h('div', { class: 'actions' }, refs.copyMsg, h('button', { type: 'button', class: 'btn', 'data-focus': 'copy', on: { click: async () => { refs.copyMsg.textContent = (await handlers.onCopy?.()) ?? ''; } } }, 'Copy comments'), refs.post)));
+      h('ul', { class: 'findings' }, suggestions.map((f) => findingItem(f, session, handlers, ui, refs)))) : null);
 }
+
+const COPIED_MS = 2000;
 
 export function updateCounts(refs, session) {
   if (!refs.ready) return;
@@ -240,6 +276,13 @@ export function updateCounts(refs, session) {
   refs.all.indeterminate = n > 0 && n < open;
   refs.all.disabled = open === 0;
   refs.ready.textContent = `${n} of ${open} ${open === 1 ? 'comment' : 'comments'} selected`;
+  // Any change to the selection or the text ends the copied state: the clipboard no longer matches.
+  clearTimeout(refs.copyTimer);
+  const picked = selectedFindings(session).length;
+  refs.copy.textContent = `Copy comments (${picked})`;
+  refs.copy.className = 'btn';
+  refs.copy.disabled = picked === 0;
+  refs.copyMsg.textContent = '';
   refs.post.textContent = `Post ${n} ${n === 1 ? 'comment' : 'comments'}`;
   refs.post.disabled = n === 0 || session.posting || Boolean(session.error) || session.postError?.kind === 'head_changed' || commentProblems(session).length > 0;
 }

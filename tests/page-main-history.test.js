@@ -50,7 +50,7 @@ test('the list opens on pending merge requests, and the filter reaches the revie
   // 1538 is reviewed at its head; 624 was reviewed at an older commit; 1537 never.
   assert.deepEqual([titles(), chips()], [['Exclude', 'Fix'], ['○ New', '◒ Updated']]);
   assert.match(el('manual-msg').textContent, /3 new merge requests added\. 1 already reviewed: choose Show: Reviewed to see it\./);
-  assert.match(el('count').textContent, /^3 total · 2 shown/);
+  assert.match(el('count').textContent, /^2 shown/);
 
   show('all');
   assert.deepEqual(chips().sort(), ['○ New', '◒ Updated', '● Reviewed'].sort());

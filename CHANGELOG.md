@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+- The link box moved to the top of the merge request list, above the filters, where it is wide enough to read a pasted link. The Slack search stays in the sidebar.
+- The sidebar collapses to a narrow rail. Below 1200px wide it opens over the page; below 900px the list and the review show one at a time, with **Back to list**.
+- The merge request list is a compact inbox: two lines a row, ten rows a page, and its own scroll. Ticks and the open merge request are kept across pages. Branches, author and assignees moved to the review header, which has one link to GitLab.
+- **Copy comments (n)** shows how many comments are ticked, is disabled at zero, copies them as Markdown and reads **✓ Copied** for two seconds or until the selection changes. A blocked clipboard is reported next to the button.
+- **Copy all comments** is removed: use **Select all**, then **Copy comments**. **Export Markdown** is unchanged.
+- Comment cards show the comment first; issue, recommendation and evidence are under **Details**. A collapsed card previews its comment. Long paths and code wrap inside the card; a long branch is shortened in the header with the full name on hover.
+- **Select all**, **Copy comments** and **Post** sit in a bar that stays in view while the draft scrolls.
+- No change to reviews, posting, Slack follow-ups, saved data or the bridge tools.
+
 ## [1.7.0]
 
 - New three-pane layout. A left rail holds **Show**, the Slack channel and the box for pasted links; the merge request list is in the middle; the review panel is on the right.

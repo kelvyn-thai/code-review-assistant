@@ -9,6 +9,7 @@
 <style>
 /* Theme: semantic tokens only. Every colour below is one of these variables. Values are from the Tailwind CSS palette (MIT): teal, gray, green, amber, red, sky. */
 :root{
+color-scheme:light;
 --brand-50:#F0FDFA;--brand-100:#CCFBF1;--brand-600:#0F766E;--brand-700:#115E59;
 --n-00:#FFFFFF;--n-50:#F9FAFB;--n-100:#E5E7EB;--n-200:#D1D5DB;--n-600:#6B7280;--n-700:#4B5563;--n-800:#1F2937;
 --background:var(--n-50);--foreground:var(--n-800);--card:var(--n-00);--border:var(--n-100);
@@ -23,7 +24,7 @@
 --info-background:#E0F2FE;--info-foreground:#075985;
 --ring:#0EA5E9;--overlay:#1F293780;
 --r-xs:4px;--r-sm:8px;--r-full:9999px;
---sp-2xs:4px;--sp-xs:8px;--sp-sm:10px;--sp-md:16px;
+--sp-2xs:4px;--sp-xs:8px;--sp-sm:10px;--sp-md:16px;--nav-w:256px;--nav-w-mini:48px;
 --shadow-0:0 0 1px 0 #0000000A,0 0 2px 0 #0000000F,0 4px 8px 0 #0000000A;
 --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace
 }
@@ -40,24 +41,52 @@ p{margin:0 0 8px}
 a{color:var(--primary)}
 .muted{color:var(--neutral-foreground)}.small{font-size:12.5px}
 :focus-visible{outline:3px solid var(--ring);outline-offset:2px}
-/* Shell: three panes, each scrolls on its own */
-.shell{flex:1;min-height:0;display:grid;grid-template-columns:240px minmax(300px,380px) minmax(0,1fr)}
-.pane{min-width:0;min-height:0;display:flex;flex-direction:column;border-right:1px solid var(--border);overflow:auto}
-.pane-head{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-2xs) var(--sp-xs);min-height:56px;padding:var(--sp-xs) var(--sp-md);border-bottom:1px solid var(--border)}
-.pane-head h1,.pane-head h2{flex:1;min-width:0}
-.rail{background:var(--background)}
-.top svg{flex:none;color:var(--primary)}
+/* Shell: sidebar, inbox, review. Each pane scrolls on its own. */
+.shell{position:relative;flex:1;min-height:0;display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:var(--nav-w) minmax(300px,360px) minmax(0,1fr)}
+.shell[data-nav=mini]{grid-template-columns:var(--nav-w-mini) minmax(300px,360px) minmax(0,1fr)}
+.pane{grid-row:1;min-width:0;min-height:0;display:flex;flex-direction:column;border-right:1px solid var(--border);overflow:auto}
+.pane-head{flex:none;display:flex;align-items:center;gap:var(--sp-xs);min-height:52px;padding:var(--sp-xs) var(--sp-md);border-bottom:1px solid var(--border)}
+.pane-head h1,.pane-head h2{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rail{grid-column:1;background:var(--background)}
+.inbox{grid-column:2;overflow:hidden}
+.top{padding-right:var(--sp-xs)}
+.top h1{font-size:14px}
+.top svg{flex:none}
+.top .logo{color:var(--primary)}
+.icon-btn{flex:none;display:grid;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:var(--r-xs);background:none;color:var(--foreground);font:inherit;cursor:pointer}
+.icon-btn:hover{background:var(--neutral-background)}
+.rail-mini{display:grid;justify-items:center;gap:var(--sp-2xs);padding:var(--sp-xs) 0;border-bottom:1px solid var(--border)}
 .nav{display:grid;gap:var(--sp-2xs);padding:var(--sp-xs)}
-.nav-label{margin:0;padding:var(--sp-2xs) var(--sp-sm) 0;font-size:12.5px;font-weight:600;color:var(--neutral-foreground)}
-.nav button{display:flex;align-items:center;gap:var(--sp-xs);min-height:38px;padding:0 var(--sp-sm);border:0;border-radius:var(--r-xs);background:none;color:var(--foreground);font:inherit;font-weight:600;text-align:left;cursor:pointer}
+.nav-label{margin:0;padding:var(--sp-xs) var(--sp-md) 0;font-size:12.5px;font-weight:600;color:var(--neutral-foreground)}
+.nav button{display:flex;align-items:center;gap:var(--sp-xs);min-height:36px;padding:0 var(--sp-xs);border:0;border-radius:var(--r-xs);background:none;color:var(--foreground);font:inherit;font-weight:600;text-align:left;cursor:pointer}
 .nav button:hover{background:var(--neutral-background)}
 .nav button[aria-pressed=true]{background:var(--primary);color:var(--primary-foreground)}
 .nav .n{margin-left:auto;font-weight:400}
-.rail-section{display:grid;gap:var(--sp-sm);padding:var(--sp-md);border-top:1px solid var(--border)}
-.rail-section p{margin:0}
-.rail-foot{margin-top:auto;display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-xs);padding:var(--sp-md);border-top:1px solid var(--border)}
+.rail-section{display:grid;gap:var(--sp-xs);padding:var(--sp-sm) var(--sp-md);border-bottom:1px solid var(--border)}
+.rail-section p,p.rail-section{margin:0}
+/* Link box: first thing in the inbox, wide enough to read a pasted link */
+.add-links{flex:none;display:flex;align-items:flex-end;gap:var(--sp-xs);padding:var(--sp-sm) var(--sp-md);border-bottom:1px solid var(--border)}
+.add-links .field{flex:1}
+/* A full border, so scrolled text is visibly cut by the box and never reads as running into the label. */
+.add-links textarea{min-height:56px;max-height:30vh;border:1px solid var(--border);border-bottom-color:var(--input-border);border-radius:var(--r-xs)}
+/* A long message scrolls in place so it can never push the list or the pager out of the pane. */
+#manual-msg,#queue-msg{flex:none;max-height:8.5em;overflow:auto;overflow-wrap:anywhere}
+#manual-msg{margin:0;padding:var(--sp-xs) var(--sp-md);border-bottom:1px solid var(--border)}
+#manual-msg:empty{display:none}
+.rail-foot{margin-top:auto;display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-xs);padding:var(--sp-sm) var(--sp-md);border-top:1px solid var(--border)}
 footer{margin-left:auto;font-size:12.5px;color:var(--neutral-foreground)}
 .ver{font-size:12.5px;color:var(--neutral-foreground)}
+/* Collapsed sidebar: a 48px rail. Labels stay in the accessible name. */
+.shell[data-nav=mini] .full,.shell[data-nav=mini] footer,.shell[data-nav=open] .mini-only{display:none}
+.shell[data-nav=mini] .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.shell[data-nav=mini] .top{justify-content:center;padding:var(--sp-xs) 0}
+.shell[data-nav=mini] .nav{padding:var(--sp-xs) var(--sp-2xs)}
+.shell[data-nav=mini] .nav button{flex-direction:column;justify-content:center;gap:0;min-height:44px;padding:0;font-size:12px;line-height:1.3}
+.shell[data-nav=mini] .nav .n{margin:0;font-weight:700}
+.shell[data-nav=mini] .rail-foot{justify-content:center;padding:var(--sp-xs) 0}
+.shell[data-nav=mini] #settings-btn{width:36px;min-height:36px;padding:0;border:0;background:none;color:var(--foreground)}
+.shell[data-nav=mini] #settings-btn:hover{background:var(--neutral-background)}
+#scrim{display:none;position:absolute;inset:0;z-index:2;background:var(--overlay)}
 /* Fields: filled, top radius, bottom rule */
 .field{display:grid;gap:var(--sp-2xs);min-width:0}
 .field label{font-weight:600;font-size:12.5px;color:var(--neutral-foreground)}
@@ -72,7 +101,6 @@ input[type=checkbox]{accent-color:var(--primary)}
 .btn.primary:hover{background:var(--primary-hovered);border-color:var(--primary-hovered)}
 .btn.small{min-height:32px;padding:0 var(--sp-sm);font-size:13px}
 .btn:disabled{opacity:.55;cursor:not-allowed}
-.manual .field{flex:1 1 280px}
 #banner{padding:var(--sp-xs) var(--sp-md);display:grid;gap:var(--sp-xs);border-bottom:1px solid var(--border);max-height:40vh;overflow:auto}
 .banner{border-left:4px solid var(--neutral-foreground);border-radius:var(--r-sm);padding:var(--sp-sm) 12px;background:var(--neutral-background)}
 .banner p{margin:4px 0}
@@ -82,64 +110,99 @@ input[type=checkbox]{accent-color:var(--primary)}
 .banner.info{border-left-color:var(--info-foreground);background:var(--info-background)}
 .banner ol{margin:4px 0 8px 18px;padding:0}
 .count{font-size:12.5px;color:var(--neutral-foreground)}
-.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:var(--sp-xs);align-items:end;padding:var(--sp-sm) var(--sp-md);border-bottom:1px solid var(--border)}
-.filters .btn{grid-column:1/-1}
+.filters{display:flex;align-items:center;gap:var(--sp-xs);padding:var(--sp-xs) var(--sp-md);border-bottom:1px solid var(--border)}
+.filters label{font-weight:600;font-size:12.5px;color:var(--neutral-foreground)}
+.filters select{flex:0 1 150px;min-height:32px;padding-top:2px;padding-bottom:2px}
+.filters .count{margin-left:auto;white-space:nowrap}
 #queue-msg{margin:0;padding:0 var(--sp-md)}
-#queue-msg:not(:empty){padding-top:var(--sp-xs)}
-#mr-list{list-style:none;margin:0;padding:var(--sp-xs);display:grid;gap:var(--sp-xs);align-content:start}
-.row{display:flex;gap:6px;align-items:flex-start;border:1px solid var(--border);border-radius:var(--r-sm);padding:6px;background:var(--card)}
-.row:hover{background:var(--background)}
-.row.is-selected{border-color:var(--border-accent);box-shadow:inset 3px 0 0 var(--primary);background:var(--accent-2)}
-.row-check{width:20px;height:20px;margin:8px 4px 0;flex:none}
-.row-main{flex:1;min-width:0;display:grid;gap:2px;text-align:left;background:none;border:0;padding:4px;font:inherit;color:inherit;cursor:pointer;border-radius:var(--r-xs)}
-.row-title{font-weight:700;overflow-wrap:anywhere}
-.row-meta{font-size:12.5px;color:var(--neutral-foreground);overflow-wrap:anywhere}
-.row-chips,.chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:2px}
+#queue-msg:not(:empty){padding:var(--sp-xs) var(--sp-md);border-bottom:1px solid var(--border)}
+/* Inbox rows: two lines. Open row has a stripe and tint, checked rows a grey tint, reviewed rows a lighter title. */
+#mr-list{flex:1;min-height:0;overflow:auto;list-style:none;margin:0;padding:0}
+.row{display:flex;align-items:center;gap:var(--sp-2xs);padding:0 var(--sp-xs);border-bottom:1px solid var(--border)}
+.row:hover,.row:has(.row-check:checked){background:var(--background)}
+.row.is-selected{box-shadow:inset 3px 0 0 var(--primary);background:var(--accent-2)}
+.row-check{width:18px;height:18px;margin:0 var(--sp-2xs);flex:none}
+.row-main{flex:1;min-width:0;display:grid;gap:2px;min-height:56px;align-content:center;text-align:left;background:none;border:0;padding:var(--sp-xs) var(--sp-2xs);font:inherit;color:inherit;cursor:pointer;border-radius:var(--r-xs)}
+.row-main:focus-visible{outline-offset:-3px}
+.row-title{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row[data-status=reviewed] .row-title,.row[data-status=posted] .row-title{font-weight:400}
+.row-meta{display:flex;align-items:center;gap:var(--sp-xs);min-width:0;font-size:12.5px;color:var(--neutral-foreground)}
+.row-where{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .chip{flex:none;padding:0;border:0;background:none;white-space:nowrap}
+.pager{flex:none;display:flex;align-items:center;justify-content:space-between;gap:var(--sp-xs);padding:var(--sp-xs) var(--sp-md);border-top:1px solid var(--border)}
 .chip{display:inline-block;max-width:100%;padding:1px 8px;border-radius:var(--r-full);border:1px solid transparent;background:var(--neutral-background);color:var(--neutral-foreground);font-size:12px;font-weight:700;overflow-wrap:anywhere}
 .chip.mono{font-weight:500}
-.state-opened,.review-draft_ready,.sev-minor{background:var(--info-background);color:var(--info-foreground)}
+.review-draft_ready,.sev-minor{background:var(--info-background);color:var(--info-foreground)}
 .review-draft_ready{background:var(--accent-2);color:var(--accent-2-foreground);border-color:var(--border-accent)}
 .state-draft{background:var(--card);border:1px dashed var(--input-border)}
 .review-reviewing,.review-partial,.history-updated,.sev-major{background:var(--warning-background);color:var(--warning-foreground)}
 .review-posted,.history-reviewed,.res-ok{background:var(--success-background);color:var(--success-foreground)}
 .review-error,.sev-critical,.res-fail,.warn{background:var(--danger-background);color:var(--danger-foreground)}
 .history{display:grid;gap:6px;justify-items:start;margin:8px 0}.history p{margin:0}
-#detail{padding:var(--sp-md);border-right:0;display:block}
-.detail-head{display:grid;gap:6px;margin-bottom:var(--sp-sm);padding-bottom:var(--sp-sm);border-bottom:1px solid var(--border)}
-.detail-head h2{overflow-wrap:anywhere}
+/* Review pane: pinned header, scrolling body, pinned action bar */
+#detail{grid-column:3;padding:0;border-right:0;overflow:hidden}
+/* Focus is moved here by the page after a pane switch; the pane itself is not a control. */
+#detail:focus-visible,#list-h:focus-visible{outline:none}
+.detail-head{flex:none;display:flex;align-items:flex-start;gap:var(--sp-xs);padding:var(--sp-sm) var(--sp-md);border-bottom:1px solid var(--border)}
+.titles{flex:1;min-width:0;display:grid;gap:2px}
+.detail-head h2{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.detail-meta{display:flex;align-items:center;gap:6px;min-width:0;margin:0;color:var(--neutral-foreground)}
+.detail-meta .trunc{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.detail-meta .keep{flex:none;white-space:nowrap}
+.detail-meta .who{font-weight:600;color:var(--foreground)}
+.back{display:none;flex:none}
+.detail-body{flex:1;min-height:0;overflow:auto;padding:var(--sp-md)}
 .controls{display:flex;gap:var(--sp-sm);align-items:flex-end;flex-wrap:wrap;margin-bottom:var(--sp-sm)}
-.controls .field{flex:1 1 200px}
+/* A dropdown is as wide as its longest option needs, not as wide as the pane. */
+.controls .field{flex:0 1 320px}
 .skills,.suggestions{margin:8px 0}
-summary{cursor:pointer;font-weight:700;min-height:32px;display:flex;align-items:center}
+summary{cursor:pointer;font-weight:700;min-height:32px;display:flex;align-items:center;gap:6px}
+summary::before{content:"";flex:none;width:6px;height:6px;margin:0 3px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg)}
+details[open]>summary::before{transform:rotate(45deg)}
 .plain{margin:4px 0;padding-left:18px}
 .progress{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}
 .spinner{width:14px;height:14px;border:2px solid var(--n-200);border-top-color:var(--primary);border-radius:50%;animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spinner{animation:none}}
 .draft{border-top:1px solid var(--border);margin-top:12px;padding-top:var(--sp-sm)}
-.draft-head{display:flex;align-items:baseline;gap:var(--sp-sm);flex-wrap:wrap;margin-bottom:6px}
+.draft-head{display:flex;align-items:center;gap:var(--sp-sm);flex-wrap:wrap;min-height:32px;margin-bottom:6px}
 .findings{list-style:none;margin:0;padding:0;display:grid;gap:var(--sp-sm)}
-.finding{border:1px solid var(--border);border-radius:var(--r-sm);padding:var(--sp-sm);display:grid;gap:6px}
-.finding-head{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-.finding-head input,.select-all input{width:20px;height:20px}
-.finding-head .btn{margin-left:auto}
-.finding-body{display:grid;gap:6px}
+/* Comment cards: severity stripe, tint when ticked, the comment first and its backing detail closed */
+.finding{min-width:0;display:grid;gap:6px;padding:var(--sp-sm);border:1px solid var(--border);border-left:3px solid var(--n-200);border-radius:var(--r-sm)}
+.finding[data-on=true]{background:var(--accent-2);border-color:var(--border-accent)}
+.finding[data-sev=critical]{border-left-color:var(--danger-foreground)}
+.finding[data-sev=major]{border-left-color:var(--warning-foreground)}
+.finding[data-sev=minor]{border-left-color:var(--info-foreground)}
+.finding-head{display:flex;gap:6px var(--sp-xs);align-items:center;flex-wrap:wrap;min-width:0}
+.finding-head input,.select-all input{flex:none;width:20px;height:20px}
+.finding-head .chip{flex:none}
+.finding-head .loc{flex:1 1 140px;min-width:0;padding:0;border-radius:0;background:none;color:var(--foreground)}
+.finding-head .btn{margin-left:auto;border-color:transparent;background:none}
+.finding-head .btn:hover{background:var(--neutral-background)}
+.finding-body{min-width:0;display:grid;gap:6px}
+.finding-body>.btn{justify-self:start}
 .finding-body[hidden]{display:none}
+.finding .comment{border:1px solid var(--border);border-bottom-color:var(--input-border);background:var(--card)}
+.preview{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.more{border-top:1px dashed var(--border)}
+.more summary{font-size:13px}
 .follow-up{margin:0;padding:6px 10px;border-left:3px solid var(--border-accent);white-space:pre-wrap;overflow-wrap:anywhere}
 .select-all{display:inline-flex;align-items:center;gap:6px}
 .export{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
-.comment{min-height:96px}
+.comment{min-height:72px}
 .comment[aria-invalid=true]{border-bottom:2px solid var(--danger-foreground)}
-.field-note{margin:0;color:var(--neutral-foreground)}.field-note.invalid{color:var(--danger-foreground);font-weight:700}
+.field-note{margin:0;color:var(--neutral-foreground)}.invalid{color:var(--danger-foreground);font-weight:700}
 .evidence p{margin:4px 0;overflow-wrap:anywhere}
-.mr-url{margin:0;overflow-wrap:anywhere}
 .extras{border:1px solid var(--border);border-radius:var(--r-sm);margin:0 0 8px;padding:6px 10px}
 .nolist{list-style:none;padding:0}
 .check{display:flex;gap:6px;align-items:center;font-weight:400}.check input{width:18px;height:18px}
 .evidence pre{margin:4px 0 0;padding:8px;background:var(--background);border-radius:var(--r-xs);white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.45 var(--mono)}
-/* The post bar stays in view while the draft scrolls */
-.footer-bar{position:sticky;bottom:calc(-1 * var(--sp-md));display:flex;justify-content:space-between;align-items:center;gap:var(--sp-sm);flex-wrap:wrap;margin:12px calc(-1 * var(--sp-md)) calc(-1 * var(--sp-md));padding:var(--sp-sm) var(--sp-md);border-top:1px solid var(--border);background:var(--card);box-shadow:var(--shadow-0)}
-.footer-bar p{margin:0;flex:1 1 200px}
+.footer-bar{flex:none;display:flex;align-items:center;gap:var(--sp-xs) var(--sp-sm);flex-wrap:wrap;padding:var(--sp-sm) var(--sp-md);border-top:1px solid var(--border);background:var(--card);box-shadow:var(--shadow-0)}
+.footer-bar .actions{margin-left:auto;flex-wrap:nowrap}
+.bar-msg{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar-msg.invalid{flex-basis:220px;white-space:normal}
+.bar-msg:empty,.bar-msg:not(:empty)+.bar-msg{display:none}
+.btn.is-done{border-color:var(--success-foreground);background:var(--success-background);color:var(--success-foreground)}
 .actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
 .empty{padding:16px;color:var(--neutral-foreground);text-align:center}
 dialog{border:1px solid var(--border);border-radius:var(--r-sm);padding:var(--sp-md);width:min(480px,calc(100vw - 24px));color:var(--foreground);background:var(--card);box-shadow:var(--shadow-0)}
@@ -147,64 +210,74 @@ dialog::backdrop{background:var(--overlay)}
 dialog h2{margin-bottom:8px}
 dialog h3{margin:10px 0 4px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-/* shortcut: below 980px the panes stack into one page, add a two-pane tablet layout if tablets matter */
-@media (max-width:980px){
-html,body{height:auto}
-body{display:block}
-.shell{display:block}
-.pane{overflow:visible;border-right:0;border-bottom:1px solid var(--border)}
-#banner{max-height:none}
-.footer-bar{bottom:0}
-.actions,.footer-bar .actions{justify-content:stretch}
-.actions .btn,.controls .btn{flex:1}
-.controls .field{flex-basis:100%}
+/* Below 1200px the sidebar is a drawer over the panes; the rail keeps its column. */
+@media (max-width:1199px){
+.shell,.shell[data-nav=mini]{grid-template-columns:var(--nav-w-mini) minmax(280px,340px) minmax(0,1fr)}
+.shell[data-nav=open] .rail{position:absolute;z-index:3;inset:0 auto 0 0;width:min(var(--nav-w),calc(100% - var(--nav-w-mini)));box-shadow:var(--shadow-0)}
+.shell[data-nav=open] #scrim{display:block}
+}
+/* Below 900px one pane at a time: the inbox, or the review with a way back. */
+@media (max-width:899px){
+.shell,.shell[data-nav=mini]{grid-template-columns:var(--nav-w-mini) minmax(0,1fr)}
+#detail{grid-column:2}
+.shell[data-pane=list] #detail,.shell[data-pane=detail] .inbox{display:none}
+.back{display:inline-block}
 }
 </style>
 </head>
 <body>
 <div id="banner" role="status" hidden></div>
-<div class="shell">
-  <aside class="pane rail" aria-label="Sources">
+<div id="shell" class="shell" data-nav="open" data-pane="list">
+  <aside id="nav" class="pane rail" aria-label="Sources and filters">
     <header class="pane-head top">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 7.5v9M18 11.5c0 4-12 2-12 5"/></svg>
-      <h1>Code Review Assistant</h1>
+      <svg class="logo full" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 7.5v9M18 11.5c0 4-12 2-12 5"/></svg>
+      <h1 class="full">Code Review Assistant</h1>
+      <button id="nav-toggle" type="button" class="icon-btn" aria-expanded="true" aria-controls="nav" aria-label="Collapse sidebar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
     </header>
-    <p id="show-h" class="nav-label">Show</p>
-    <div class="nav" role="group" aria-labelledby="show-h">
-      <button id="history-pending" type="button" aria-pressed="true">Pending review <span id="history-pending-n" class="n"></span></button>
-      <button id="history-reviewed" type="button" aria-pressed="false">Reviewed <span id="history-reviewed-n" class="n"></span></button>
-      <button id="history-all" type="button" aria-pressed="false">All <span id="history-all-n" class="n"></span></button>
+    <div class="rail-mini mini-only">
+      <button id="rail-slack" type="button" class="icon-btn" aria-label="Find merge requests in Slack" title="Find merge requests in Slack"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button>
     </div>
-    <div class="rail-section">
-      <div class="field"><label for="channel">Slack channel</label><select id="channel" form="find-form"><option value="">Choose a channel…</option></select></div>
-      <div class="field"><label for="channel-typed">Or type a channel</label><input id="channel-typed" form="find-form" type="text" placeholder="#team-reviews" autocomplete="off"></div>
-      <p class="muted small">Reads channel messages only. Replies inside threads are not read: paste those links below.</p>
-    </div>
-    <form id="manual-form" class="rail-section manual" aria-label="Add merge request links">
-      <div class="field"><label for="manual">Merge request links</label><textarea id="manual" rows="2" placeholder="Paste one or more GitLab merge request links" autocomplete="off"></textarea></div>
-      <button id="add-links" type="submit" class="btn small">Add links</button>
-      <p id="manual-msg" class="muted small" role="status"></p>
-    </form>
-    <div class="rail-foot">
-      <button id="settings-btn" type="button" class="btn small">Settings</button>
-      <button id="install-btn" type="button" class="btn small" hidden>Install as an app</button>
-      <span id="install-note" class="ver" role="status" hidden></span>
-      <footer><span>Version</span> <span id="app-version" data-build="{{BUILD}}">v{{VERSION}}</span></footer>
-    </div>
-  </aside>
-  <section class="pane" aria-labelledby="list-h">
-    <div class="pane-head"><h2 id="list-h">Merge requests</h2><button id="review-checked" type="button" class="btn small" hidden>Review checked</button><span id="count" class="count" role="status">0</span></div>
-    <form id="find-form" class="filters" aria-label="Find merge requests">
-      <div class="field"><label for="assignee">Assignee</label><select id="assignee"><option value="all">All</option></select></div>
+    <form id="find-form" class="rail-section full" aria-label="Find merge requests in Slack">
+      <div class="field"><label for="channel">Slack channel</label><select id="channel"><option value="">Choose a channel…</option></select></div>
+      <div class="field"><label for="channel-typed">Or type a channel</label><input id="channel-typed" type="text" placeholder="#team-reviews" autocomplete="off"></div>
       <div class="field"><label for="range">Date range</label><select id="range"><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="3d">Last 3 days</option><option value="7d">Last 7 days</option><option value="custom">Custom</option></select></div>
       <div class="field" data-custom hidden><label for="from">From</label><input id="from" type="date"></div>
       <div class="field" data-custom hidden><label for="to">To</label><input id="to" type="date"></div>
       <button id="find" type="submit" class="btn primary">Find MRs</button>
+      <p id="find-msg" class="invalid small" role="status"></p>
+      <p class="muted small">Replies inside threads are not read. Paste those links in the link box.</p>
     </form>
+    <p id="show-h" class="nav-label full">Show</p>
+    <div class="nav" role="group" aria-labelledby="show-h">
+      <button id="history-pending" type="button" aria-pressed="true" title="Pending review"><span class="mini-only" aria-hidden="true">○</span><span class="lbl">Pending review</span> <span id="history-pending-n" class="n"></span></button>
+      <button id="history-reviewed" type="button" aria-pressed="false" title="Reviewed"><span class="mini-only" aria-hidden="true">●</span><span class="lbl">Reviewed</span> <span id="history-reviewed-n" class="n"></span></button>
+      <button id="history-all" type="button" aria-pressed="false" title="All"><span class="mini-only" aria-hidden="true">≡</span><span class="lbl">All</span> <span id="history-all-n" class="n"></span></button>
+    </div>
+    <div class="rail-foot">
+      <button id="settings-btn" type="button" class="btn small" title="Settings"><svg class="mini-only" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg><span class="lbl">Settings</span></button>
+      <button id="install-btn" type="button" class="btn small full" hidden>Install as an app</button>
+      <span id="install-note" class="ver full" role="status" hidden></span>
+      <footer><span>Version</span> <span id="app-version" data-build="{{BUILD}}">v{{VERSION}}</span></footer>
+    </div>
+  </aside>
+  <section id="inbox" class="pane inbox" aria-labelledby="list-h">
+    <div class="pane-head"><h2 id="list-h" tabindex="-1">Merge requests</h2><button id="review-checked" type="button" class="btn small" hidden>Review checked</button></div>
+    <form id="manual-form" class="add-links" aria-label="Add merge request links">
+      <div class="field"><label for="manual">Add merge request links</label><textarea id="manual" rows="2" placeholder="Paste one or more GitLab merge request links" autocomplete="off"></textarea></div>
+      <button id="add-links" type="submit" class="btn">Add</button>
+    </form>
+    <p id="manual-msg" class="muted small" role="status"></p>
+    <div class="filters"><label for="assignee">Assignee</label><select id="assignee"><option value="all">All</option></select><span id="count" class="count" role="status"></span></div>
     <p id="queue-msg" class="muted small" role="status"></p>
     <ul id="mr-list"></ul>
+    <nav id="pager" class="pager" aria-label="Merge request pages" hidden>
+      <button id="page-prev" type="button" class="btn small">Previous</button>
+      <span id="page-status" class="count" role="status"></span>
+      <button id="page-next" type="button" class="btn small">Next</button>
+    </nav>
   </section>
   <section id="detail" class="pane" aria-label="Selected merge request" tabindex="-1"></section>
+  <div id="scrim"></div>
 </div>
 <dialog id="confirm-dialog" aria-labelledby="confirm-h"></dialog>
 <dialog id="ask-dialog" aria-labelledby="ask-h"></dialog>

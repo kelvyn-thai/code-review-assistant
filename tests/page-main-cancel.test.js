@@ -43,7 +43,7 @@ test('Cancel review stops the queue, posts nothing and leaves no error behind', 
   el('find-form').fire('submit');
   await until(() => el('mr-list').find((n) => n.className === 'row' || n.className === 'row is-selected').length === 3);
   for (const box of el('mr-list').find((n) => n.tag === 'input' && n.className === 'row-check')) { box.checked = true; box.fire('change'); }
-  assert.equal(el('count').textContent, '3 total · 3 shown · 3 selected');
+  assert.equal(el('count').textContent, '3 shown · 3 checked');
   el('review-checked').fire('click');
   const cancel = () => el('detail').find((n) => n.tag === 'button' && n.textContent === 'Cancel review')[0];
   await until(() => cancel());
