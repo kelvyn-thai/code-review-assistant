@@ -1,0 +1,22 @@
+{
+  "role": "ui", "commit": "0d47fd026a11e56c9e7ec7128c1b7a667b42d5b7", "verdict": "PASS", "reviewer": "Claude Code session that wrote the change (Chrome DevTools)",
+  "summary": "Slack follow-up mentions the Slack sender when the GitLab author has another name, and is skipped with a reason when the sender is unknown, on the demo page with synthetic data",
+  "checks": { "build": "pass", "lint": "not configured", "typecheck": "not configured", "test": "pass" },
+  "browser": "chrome-devtools", "viewports": [390, 1280], "consoleErrors": 0,
+  "flows": [
+    "Find merge requests in a Slack channel, open !1537 (GitLab author dreyes97, shared in Slack by Dana Reyes), run a review, open the post confirmation: the preview names the Slack sender (1280 px)",
+    "Confirm the post: 2 comments posted, 1 reply sent to the thread of the Slack message with the sender's user id, no Slack user search (1280 px)",
+    "Same flow where the Slack message carries no user id: the confirmation promises no reply, nothing is sent to Slack, the reason is shown, no retry button, no horizontal scroll (390 px)",
+    "Open Settings: the follow-up label and the {{owner}} help text name whoever shared the link"
+  ],
+  "states": { "loading": "pass", "empty": "pass", "error": "pass", "success": "pass" },
+  "reference": "The existing 1.9.0 page; only text changed in the confirmation, the follow-up notice and Settings", "deviations": [],
+  "screenshots": [
+    { "file": "confirm-1280.png", "caption": "Confirmation names the Slack sender, author is dreyes97, 1280 px" },
+    { "file": "sent-1280.png", "caption": "Follow-up sent, 1280 px" },
+    { "file": "skipped-390.png", "caption": "Follow-up skipped with the reason, unknown sender, 390 px" }
+  ],
+  "repro": ["npm run demo", "Type team-reviews as the channel, press Find MRs and open !1537", "Press Run review, tick the Major and Minor comments, press Post 2 comments and confirm", "For the unknown sender, open the page with ?scenario=owner-unknown and repeat"],
+  "knownIssues": [],
+  "unverified": ["The real Claude Artifact runtime and the real Slack connector payload; the demo uses a stub", "The Settings text was read from the page at 500 px, without a screenshot"]
+}
