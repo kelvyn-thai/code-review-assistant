@@ -4,7 +4,7 @@ Run this on your own machine with the Claude account you are allowed to use for 
 
 ## Setup
 
-Quickest: follow Quick install in the README (`node installer/cra.mjs doctor`, then `install`). The manual route below is the developer path.
+Quickest: follow Install in the README (`node installer/cra.mjs doctor`, then `install`). The manual route below is the developer path.
 
 1. `npm install` is not needed. Run `npm test` and `npm run build`.
 2. Find the absolute paths: `which claude`, `which glab`, and this repository's `bridge/server.mjs`.
