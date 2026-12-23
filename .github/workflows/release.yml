@@ -10,6 +10,7 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    environment: release # waits for the required reviewer
     permissions:
       contents: write
     steps:
