@@ -243,11 +243,23 @@ Use concise English. Present relevant screenshots and reference links when revie
 - Never bypass approval gates.
 - Never release with unresolved blocking findings.
 - After every finished or shipped feature, always bump the version (semver: fix = patch, feature = minor, breaking = major), update the changelog and cut a new release. No feature ships without a new version. Tag and publish approvals still apply.
+- "Ship" means: create the pull request, merge it, then create the version tag and release. A "ship it" instruction approves those three steps for that change. A workflow step that waits for a human reviewer still waits.
 - Never commit, push, merge, tag, publish or modify shared environments without required approval.
 
 The standard product lifecycle is:
 
 **Research → Design → Approval → Implementation → Independent Review → Visual QA → Release → Maintenance.**
+
+## 13. Scope Control
+
+Never expand the scope without my approval.
+
+- Follow the original requirements strictly.
+- Do not introduce new requirements, features, benchmarks or investigations of unrelated issues without approval.
+- Report improvements outside the scope as optional recommendations and wait for my decision.
+- Prefer the simplest solution that satisfies the acceptance criteria.
+- Avoid unnecessary experiments, repeated model calls and excessive token consumption.
+- Do not turn a targeted bug fix into a broader engineering initiative: fix it, complete the regression verification, report the results and wait for my release approval.
 
 ## UI Verification Gate
 

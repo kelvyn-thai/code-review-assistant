@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.8.2]
+
+- Project instructions (`CLAUDE.md`) gain a scope control rule and a definition of "ship".
+- No change to the page, the bridge or the installer.
+
 ## [1.8.1]
 
 - The bundled `review-codes-you-might-not-need-an-effect` skill now states its source licence (react.dev, CC BY 4.0).
