@@ -68,6 +68,22 @@ test('the built page wiring runs find -> select -> review -> post against the de
   const all = (n) => n.attrs['data-focus'] === 'select-all';
   assert.match(el('detail').textContent, /0 of 3 comments selected/);
   assert.equal(button(el('detail'), 'Post 0 comments').disabled, true);
+
+  // Export: every finding with nothing ticked, from the draft alone, and nothing else happens.
+  const copied = [];
+  Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async (t) => { copied.push(t); } } }, configurable: true });
+  const callsBefore = globalThis.__calls.length;
+  const chipBefore = el('mr-list').find((n) => n.className.startsWith('chip review-'))[0].textContent;
+  button(el('detail'), 'Copy all comments').fire('click');
+  button(el('detail'), 'Export Markdown').fire('click');
+  await until(() => copied.length === 1 && globalThis.__saved.length === 1);
+  await until(() => el('detail').textContent.includes('Markdown file saved.'));
+  assert.equal(globalThis.__saved[0].filename, 'review-acme-dashboard-1537.md');
+  assert.equal(globalThis.__saved[0].data, copied[0]);
+  for (const part of ['# Code review findings: Exclude tooling from test discovery', 'gitlab.example.com/acme/dashboard!1537', '`a1b2c3d`', '## 1. Major: `src/config.ts:28`', '## 2. Minor: `src/hooks/useItems.ts:42`', '## 3. Suggestion: no specific file', '> Consider one shared `PAGE_LIMIT` constant.']) assert.ok(copied[0].includes(part), part);
+  assert.equal(globalThis.__calls.length, callsBefore);
+  assert.equal(el('mr-list').find((n) => n.className.startsWith('chip review-'))[0].textContent, chipBefore);
+  assert.match(el('detail').textContent, /0 of 3 comments selected/);
   tick(el('detail'), all);
   assert.match(el('detail').textContent, /3 of 3 comments selected/);
   assert.equal(el('detail').find((n) => n.className === 'suggestions')[0].open, true);

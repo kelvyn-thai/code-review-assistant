@@ -140,5 +140,7 @@
   };
   const db = { doc: (p) => ({ get: async () => ({ exists: docs.has(p), data: () => docs.get(p) }), set: async (v) => docs.set(p, v), delete: async () => docs.delete(p) }) };
   window.__capabilityUses = [];
-  window.claude = { use: async (n) => (window.__capabilityUses.push(n), { mcp, db, user: { id: async () => 'demo-user' } }[n]) };
+  window.__saved = [];
+  const downloads = { save: async (file) => { window.__saved.push(file); return { status: 'saved' }; } };
+  window.claude = { use: async (n) => (window.__capabilityUses.push(n), { mcp, db, downloads, user: { id: async () => 'demo-user' } }[n]) };
 })();

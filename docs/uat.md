@@ -53,6 +53,7 @@ Mark each as PASS, FAIL or NOT RUN. Record the Claude app version and the date.
 | 33 | Push a commit to that MR, Find MRs again | Row reads Updated and is back under Pending review |
 | 34 | Decline the Slack send when Claude asks, then press Send Slack follow-up and allow it | First: "Slack follow-up not sent", GitLab comments not repeated. Second: one reply in the thread |
 | 35 | Paste an MR link (not found through Slack) and post | No Slack reply, the page says there is no thread, nothing extra on GitLab |
+| 36 | With a draft open and nothing ticked, press Copy all comments, then Export Markdown | Clipboard and the saved `.md` file hold every finding with MR details, file, line, issue, recommendation, evidence and the edited comment; nothing is posted and the row status does not change |
 
 ## Report
 

@@ -6,7 +6,7 @@ import { connectorCaller } from '../adapters/connector.js';
 import { stateStore } from '../adapters/storage.js';
 import { bridgeClient, isBridgeOffline, pollReview } from '../adapters/bridge.js';
 import { slackClient, UNVERIFIED } from '../adapters/slack.js';
-import { RANGE_PRESETS, UNASSIGNED, HISTORY_FILTERS, newSession, assigneesOf, filterByAssignee, filterByHistory, historyOf, threadOf, notifyNotice, mergeMrs, selectAll, postableIds, postSummary, editsFor, applyPostResults, followUpText, describeError, describePostError, describeSave, hasUnpostedWork, commentProblems, commentsText, countLabel, elapsedLabel, normalizePrefs, parseExcluded, mrLabel, ignoredLinksNote } from './state.js';
+import { RANGE_PRESETS, UNASSIGNED, HISTORY_FILTERS, newSession, assigneesOf, filterByAssignee, filterByHistory, historyOf, threadOf, notifyNotice, mergeMrs, selectAll, postableIds, postSummary, editsFor, applyPostResults, followUpText, describeError, describePostError, describeSave, hasUnpostedWork, commentProblems, commentsText, exportMarkdown, exportName, countLabel, elapsedLabel, normalizePrefs, parseExcluded, mrLabel, ignoredLinksNote } from './state.js';
 import { renderBanner, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, updateCounts, openDialog, closeDialog, preserveFocus, focusOutcome, progressText, h } from './view.js';
 
 const $ = (id) => document.getElementById(id);
@@ -25,6 +25,7 @@ const app = {
 let bridge;
 let slack;
 let store = null;
+let downloads = null;
 
 const sessionOf = (id) => {
   if (!app.sessions.has(id)) app.sessions.set(id, newSession());
@@ -87,7 +88,7 @@ function drawAll() {
 
 function drawDetail() {
   const mr = selectedMr();
-  app.refs = renderDetail($('detail'), { mr, session: mr ? sessionOf(mr.id) : null, profiles: PROFILE_OPTIONS, profile: app.profile, ui: app.ui, extraSkills: app.config?.extraSkills ?? [], account: app.account, configDir: app.configDir, canNotify: Boolean(app.config?.followUpEnabled && threadOf(mr) && mr && sessionOf(mr.id).notice?.status !== 'owner_not_found') }, detailHandlers);
+  app.refs = renderDetail($('detail'), { mr, session: mr ? sessionOf(mr.id) : null, profiles: PROFILE_OPTIONS, profile: app.profile, ui: app.ui, extraSkills: app.config?.extraSkills ?? [], account: app.account, configDir: app.configDir, canSave: Boolean(downloads), canNotify: Boolean(app.config?.followUpEnabled && threadOf(mr) && mr && sessionOf(mr.id).notice?.status !== 'owner_not_found') }, detailHandlers);
 }
 const renderDetailPanel = () => preserveFocus($('detail'), drawDetail);
 
@@ -164,6 +165,24 @@ const detailHandlers = {
       return 'Comments copied.';
     } catch {
       return 'Copy was blocked here. Select the comment text and copy it manually.';
+    }
+  },
+  onCopyAll: async () => {
+    try {
+      await navigator.clipboard.writeText(exportMarkdown(selectedMr(), sessionOf(app.selectedId)));
+      return 'All comments copied as Markdown.';
+    } catch {
+      return 'Copy was blocked here.';
+    }
+  },
+  // Called straight from the click: the host may then skip its own save prompt.
+  onExport: async () => {
+    const mr = selectedMr();
+    try {
+      await downloads.save({ filename: exportName(mr), data: exportMarkdown(mr, sessionOf(mr.id)) });
+      return 'Markdown file saved.';
+    } catch (e) {
+      return e?.code === 'declined' ? 'Export cancelled.' : 'The file could not be saved here. Use Copy all comments instead.';
     }
   },
   onPost: () => openConfirm(),
@@ -550,6 +569,8 @@ async function offerInstall(claude) {
 async function start() {
   const claude = window.claude;
   offerInstall(claude);
+  // Not awaited: where a view cannot save files the answer can take a minute, and the page works without it.
+  Promise.resolve(claude?.use?.('downloads')).then((d) => { downloads = d?.save ? d : null; if (downloads) renderDetailPanel(); }).catch(() => {});
   const mcp = await claude?.use?.('mcp');
   const db = await claude?.use?.('db');
   const user = await claude?.use?.('user');
