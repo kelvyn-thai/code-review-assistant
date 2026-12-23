@@ -243,6 +243,7 @@ Use concise English. Present relevant screenshots and reference links when revie
 - Never bypass approval gates.
 - Never release with unresolved blocking findings.
 - After every finished or shipped feature, always bump the version (semver: fix = patch, feature = minor, breaking = major), update the changelog and cut a new release. No feature ships without a new version. Tag and publish approvals still apply.
+- "Ship" means: create the pull request, merge it, then create the version tag and release. A "ship it" instruction approves those three steps for that change. A workflow step that waits for a human reviewer still waits.
 - Never commit, push, merge, tag, publish or modify shared environments without required approval.
 
 The standard product lifecycle is:
