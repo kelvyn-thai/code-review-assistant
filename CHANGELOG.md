@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.0]
+
+- New three-pane layout. A left rail holds **Show**, the Slack channel and the box for pasted links; the merge request list is in the middle; the review panel is on the right.
+- **Show** is now three buttons (Pending review, Reviewed, All), each with a count. The counts follow the Assignee filter.
+- The bar with **Copy comments** and **Post** stays in view while the review draft scrolls.
+- New green theme. Tag and text colours meet a 4.5:1 contrast ratio.
+- Below 980px wide the panes stack into one page.
+- No change to reviews, posting, Slack follow-ups or the bridge tools.
+
 ## [1.6.0]
 
 - Review draft: **Copy all comments** and **Export Markdown** next to the Review draft heading. Both give one Markdown brief with every finding, ticked or not: the merge request, branches, author and reviewed commit, then severity, file, line, issue, recommendation, evidence and your latest comment text for each. It is written to be pasted into Claude Code or Codex to fix the findings.
