@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.8.0]
 
 - The link box moved to the top of the merge request list, above the filters, where it is wide enough to read a pasted link. The Slack search stays in the sidebar.
 - The sidebar collapses to a narrow rail. Below 1200px wide it opens over the page; below 900px the list and the review show one at a time, with **Back to list**.
