@@ -68,6 +68,7 @@ export function validateFinding(raw, { files, readFile }) {
     recommendation,
     evidence,
     skill: squash(raw.skill),
+    ...(squash(raw.rule) ? { rule: squash(raw.rule).slice(0, 200) } : {}),
     comment: String(raw.comment ?? '').trim() || `${issue}\n\n${recommendation}`,
     inline: true,
     duplicate: false,

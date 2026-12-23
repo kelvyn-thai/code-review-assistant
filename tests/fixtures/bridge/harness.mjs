@@ -94,7 +94,7 @@ export function makeEnv({ config = { gitlabHost: HOST, followUpEnabled: false },
   return env;
 }
 
-const GET_PATHS = new RegExp(`^user$|^projects/acme%2Fweb/(merge_requests/\\d+(/(diffs|discussions)\\?per_page=100&page=\\d+)?|repository/files/[^/]+/raw\\?ref=[0-9a-f]{40})$`);
+const GET_PATHS = new RegExp(`^user$|^projects/acme%2Fweb/(merge_requests/\\d+(/(diffs|discussions)\\?per_page=100&page=\\d+)?|repository/files/[^/]+/raw\\?ref=[0-9a-f]{40}|repository/tree\\?path=[^&/]+&ref=[0-9a-f]{40}&per_page=100&page=\\d+)$`);
 const POST_PATH = /^projects\/acme%2Fweb\/merge_requests\/\d+\/discussions$/;
 
 export function assertSafeGlabArgv(argv) {

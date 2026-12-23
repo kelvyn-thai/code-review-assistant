@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.9.0]
+
+- Skills that keep their rules in other files now review with those rules. Before, a skill that only pointed at a rule file, or at another skill, ran without them and nothing said so.
+- **Review skills** shows, for each skill, the files it covered, what it checked with the result, its findings and why any were left out. A skill that fails or finds nothing stays visible.
+- A review that runs out of time keeps the findings of the skills that finished and is labelled incomplete.
+- Skills run side by side, and the bridge names the review model (`claude-sonnet-5-5`) instead of taking the default of the installed Claude CLI. Your Claude account needs access to that model.
+- Skills are matched to the changed files they apply to. Test files get the general quality review only.
+- The review can see the file list of a changed feature folder and its index, hook and action files.
+- Comment cards, posting and Slack follow-ups are unchanged.
+
 ## [1.8.2]
 
 - Project instructions (`CLAUDE.md`) gain a scope control rule and a definition of "ship".

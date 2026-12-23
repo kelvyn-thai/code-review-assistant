@@ -223,6 +223,12 @@ export const dropNote = (draft) => {
   return parts.length ? `Left out: ${parts.join(', ')}.` : '';
 };
 
+// Counts for one skill's row in the coverage summary. A rejected rewrite keeps its finding, so it is not counted as left out.
+export const coverageCounts = (c) => {
+  const n = (...outcomes) => c.checks.filter((x) => outcomes.includes(x.outcome)).length;
+  return { files: c.files.length, checks: c.checks.length, passed: n('PASS'), failed: n('FAIL'), unverified: n('NOT_VERIFIED', 'ERROR'), notApplicable: n('NOT_APPLICABLE'), findings: c.findings, excluded: c.excluded.filter((e) => !e.kept).length };
+};
+
 export const isSafeLink = (url) => typeof url === 'string' && /^https:\/\//.test(url);
 
 export const fileLabel = (f) => (f.inline && f.file ? `${f.file}:${f.line}` : 'MR comment');

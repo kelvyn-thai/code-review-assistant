@@ -1,5 +1,5 @@
 import { DEFAULT_FOLLOW_UP, FOLLOW_UP_MAX } from '../core/follow-up.js';
-import { REVIEW_STATUS, HISTORY_STATUS, historyOf, ownerName, REPO_URL, COMMENT_MAX, groupFindings, fileLabel, findingName, elapsedLabel, commentProblem, commentProblems, isPosted, openFindings, failureText, accountLine, postableIds, dropNote, isSafeLink, statusOf, selectedFindings } from './state.js';
+import { REVIEW_STATUS, HISTORY_STATUS, historyOf, ownerName, REPO_URL, COMMENT_MAX, groupFindings, fileLabel, findingName, elapsedLabel, commentProblem, commentProblems, isPosted, openFindings, failureText, accountLine, postableIds, dropNote, coverageCounts, isSafeLink, statusOf, selectedFindings } from './state.js';
 
 let doc = globalThis.document;
 export const useDocument = (d) => { doc = d; };
@@ -26,6 +26,30 @@ export function h(tag, props = {}, ...kids) {
 }
 
 const chip = (text, cls, title) => h('span', { class: `chip ${cls}`, title }, text);
+
+const OUTCOME_LABEL = { PASS: 'Passed', FAIL: 'Failed', NOT_APPLICABLE: 'Not applicable', NOT_VERIFIED: 'Not verified', ERROR: 'Error' };
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// One selected skill: what it was given, what it checked in each file, and what happened to its findings.
+function coverageRow(c, reason, ui) {
+  const n = coverageCounts(c);
+  const summary = c.error
+    ? `Error (${c.error})${c.ms ? ` · ${elapsedLabel(c.ms)}` : ''}`
+    : `${count(n.files, 'file')} · ${count(n.checks, 'check')}: ${n.passed} passed, ${n.failed} failed, ${n.unverified} unverified${n.notApplicable ? `, ${n.notApplicable} not applicable` : ''} · ${count(n.findings, 'finding')}, ${n.excluded} left out${c.ms ? ` · ${elapsedLabel(c.ms)}` : ''}`;
+  return h('details', { class: 'coverage', open: ui.coverageOpen.has(c.skill), on: { toggle: (e) => ui.coverageOpen[e.target.open ? 'add' : 'delete'](c.skill) } },
+    h('summary', {}, h('strong', { class: 'mono', text: c.skill }), h('span', { class: `small ${c.error ? 'invalid' : 'muted'}`, text: summary })),
+    reason ? h('p', { class: 'muted small', text: reason }) : null,
+    h('p', { class: 'small', text: `Rules loaded: ${c.loaded.join(', ') || 'none'}` }),
+    c.missing.length ? h('p', { class: 'small invalid', text: `Rule files not loaded: ${c.missing.join(', ')}` }) : null,
+    c.files.map((file) => [
+      h('p', { class: 'mono small', text: file }),
+      h('ul', { class: 'plain small' }, c.checks.filter((x) => x.file === file).map((x) => h('li', {}, h('strong', { text: OUTCOME_LABEL[x.outcome] ?? x.outcome }), x.rule ? ` ${x.rule}` : '', x.note ? ` — ${x.note}` : ''))),
+    ]),
+    c.excluded.length ? [
+      h('p', { class: 'small', text: 'Findings left out or kept as written:' }),
+      h('ul', { class: 'plain small' }, c.excluded.map((e) => h('li', {}, h('span', { class: 'mono', text: e.line ? `${e.file}:${e.line}` : e.file }), e.rule ? ` ${e.rule}` : '', ` — ${e.reason}`))),
+    ] : null);
+}
 
 const STATE_LABEL = { opened: 'Opened', merged: 'Merged', closed: 'Closed' };
 const SEVERITY_MARK = { Critical: '!!', Major: '!', Minor: '–', Suggestion: '+' };
@@ -151,6 +175,9 @@ export function renderDetail(root, ctx, handlers) {
   const running = session.phase === 'running';
   const hasDraft = ['draft', 'posted', 'partial'].includes(session.phase) && session.draft;
   const planned = session.planned;
+  // Present once a review has run; a draft saved by an older bridge has none and keeps the plain list.
+  const coverage = hasDraft && Array.isArray(session.draft.coverage?.skills) ? session.draft.coverage : null;
+  ui.coverageOpen ??= new Set();
 
   const part = (text, cls = '') => h('span', { class: `trunc ${cls}`.trim(), title: text, text });
   const people = mr.assignees?.length ? mr.assignees.join(', ') : 'none';
@@ -164,9 +191,10 @@ export function renderDetail(root, ctx, handlers) {
 
   const profileSelect = h('select', { id: 'profile', disabled: running, on: { change: (e) => handlers.onProfile(e.target.value) } }, profiles.map((p) => h('option', { value: p.value, selected: p.value === profile }, p.label)));
   const skills = h('details', { class: 'skills', open: ui.skillsOpen, on: { toggle: (e) => { ui.skillsOpen = e.target.open; } } },
-    h('summary', { text: `Review skills (${planned?.selected?.length ?? 0})` }),
-    !planned ? h('p', { class: 'muted', text: session.planError ? 'Skills could not be planned. The review will choose them itself.' : 'Planning skills…' }) : [
-      h('ul', { class: 'plain' }, planned.selected.map((s) => h('li', {}, h('strong', { class: 'mono', text: s.skill }), ` — ${s.reason}`, extraSkills.includes(s.skill) ? ' (added by you)' : ''))),
+    h('summary', { text: `Review skills (${coverage?.skills.length ?? planned?.selected?.length ?? 0})` }),
+    coverage ? coverage.skills.map((c) => coverageRow(c, planned?.selected?.find((s) => s.skill === c.skill)?.reason, ui)) : null,
+    !planned ? !coverage && h('p', { class: 'muted', text: session.planError ? 'Skills could not be planned. The review will choose them itself.' : 'Planning skills…' }) : [
+      coverage ? null : h('ul', { class: 'plain' }, planned.selected.map((s) => h('li', {}, h('strong', { class: 'mono', text: s.skill }), ` — ${s.reason}`, extraSkills.includes(s.skill) ? ' (added by you)' : ''))),
       planned.skipped?.length ? h('p', { class: 'muted' }, 'Skipped:') : null,
       planned.skipped?.length ? h('ul', { class: 'plain muted' }, planned.skipped.map((s) => h('li', {}, h('span', { class: 'mono', text: s.skill }), ` — ${s.reason}`))) : null,
     ]);
@@ -258,6 +286,7 @@ function renderDraft(session, handlers, ui, refs, canSave) {
       canSave ? h('span', { class: 'export' }, refs.exportMsg, exportBtn('export-md', 'Export Markdown', handlers.onExport)) : null),
     outcome ? h('p', { class: `banner ${outcome.tone}`, role: 'status', tabindex: '-1', 'data-outcome': '', text: outcome.text }) : null,
     note ? h('p', { class: 'muted', text: note }) : null,
+    session.draft.incomplete ? h('p', { class: 'banner warn', role: 'status', text: 'Incomplete review: some skills did not finish. Open Review skills to see which.' }) : null,
     limits.map((l) => h('p', { class: 'muted', text: l })),
     main.length ? h('ul', { class: 'findings' }, main.map((f) => findingItem(f, session, handlers, ui, refs))) : h('p', { class: 'muted', text: session.draft.findings.length ? 'Only suggestions were found.' : 'No findings. Nothing to post.' }),
     suggestions.length ? h('details', { class: 'suggestions', open: ui.suggestionsOpen, on: { toggle: (e) => { ui.suggestionsOpen = e.target.open; } } },
