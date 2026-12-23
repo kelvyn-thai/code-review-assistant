@@ -150,3 +150,34 @@ test('no duplicates when extra repeats an auto skill', () => {
   const r = run(['src/a.ts'], { extra: ['review-codes-code-quality'] });
   assert.equal(names(r).filter((n) => n === 'review-codes-code-quality').length, 1);
 });
+
+test('each selected skill lists the changed files it applies to', () => {
+  const diffText = [
+    'diff --git a/src/modules/order/Step.tsx b/src/modules/order/Step.tsx', '+  useEffect(() => {}, []);',
+    'diff --git a/src/modules/order/Step.test.tsx b/src/modules/order/Step.test.tsx', "+it('renders', () => {});",
+    'diff --git a/README.md b/README.md', '+docs',
+  ].join('\n');
+  const r = run(['src/modules/order/Step.tsx', 'src/modules/order/Step.test.tsx', 'README.md'], { diffText });
+  const files = Object.fromEntries(r.selected.map((s) => [s.skill, s.files]));
+  assert.deepEqual(files['review-codes-code-quality'], ['src/modules/order/Step.tsx', 'src/modules/order/Step.test.tsx']);
+  for (const skill of ['review-codes-frontend-engineering', 'review-codes-you-might-not-need-an-effect', 'review-codes-structure-module-feature']) {
+    assert.deepEqual(files[skill], ['src/modules/order/Step.tsx'], skill);
+  }
+  for (const s of r.selected) assert.ok(s.reason === 'The diff touches useEffect, so check each Effect is really needed.' || s.reason.includes(s.files[0]), s.reason);
+});
+
+test('a skill whose rule matches only another file is not assigned to this one', () => {
+  const diffText = ['diff --git a/src/a.tsx b/src/a.tsx', '+const x = 1;', 'diff --git a/src/b.tsx b/src/b.tsx', '+useEffect(() => {});'].join('\n');
+  const effect = run(['src/a.tsx', 'src/b.tsx'], { diffText }).selected.find((s) => s.skill === 'review-codes-you-might-not-need-an-effect');
+  assert.deepEqual(effect.files, ['src/b.tsx']);
+});
+
+test('a change to test files only gets the general quality review', () => {
+  assert.deepEqual(names(run(['src/modules/order/Step.test.tsx'], { diffText: '+useEffect' })), ['review-codes-code-quality']);
+});
+
+test('a file is not given the diff of another file whose path merely contains its own', () => {
+  const diffText = ['diff --git a/src/Form.ts b/src/Form.ts', '+const x = 1;', 'diff --git a/src/Form.tsx b/src/Form.tsx', '+useEffect(() => {});'].join('\n');
+  const effect = run(['src/Form.ts', 'src/Form.tsx'], { diffText }).selected.find((s) => s.skill === 'review-codes-you-might-not-need-an-effect');
+  assert.deepEqual(effect.files, ['src/Form.tsx']);
+});

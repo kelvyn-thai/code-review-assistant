@@ -27,50 +27,30 @@ const NON_SOURCE = /\.(md|mdx|txt|png|jpe?g|gif|svg|webp|ico|lock)$|(^|\/)(packa
 const FRONTEND_FILE = /\.([cm]?[jt]sx?|css|scss|less|vue|svelte|html)$|(^|\/)(src|app|pages|components|hooks)\/.*\.json$/;
 
 const isSource = (p) => !NON_SOURCE.test(p);
+const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)__tests__\//;
 
 const pathOf = (f) => (typeof f === 'string' ? f : f.path);
-const firstMatch = (paths, re) => paths.find((p) => re.test(p));
 
-function rules(paths, diffText) {
-  const tsx = paths.filter((p) => REACT_FILE.test(p));
+// Each rule returns the changed files it applies to and a reason naming the first one.
+function rules(paths, diffOf) {
+  // Test files get the general quality review only; the specialised rules are about production code.
+  const code = paths.filter((p) => !TEST_FILE.test(p));
+  const tsx = code.filter((p) => REACT_FILE.test(p));
+  const by = (re) => code.filter((p) => re.test(p));
+  const inDiff = (list, re) => list.filter((p) => re.test(diffOf(p)));
   return [
-    ['review-codes-code-quality', () => {
-      const p = paths.find(isSource);
-      if (p) return `${p} is a source file, so check it against repo standards.`;
-    }],
-    ['review-codes-frontend-engineering', () => {
-      const p = firstMatch(paths, FRONTEND_FILE);
-      if (p) return `${p} is frontend code, so review state ownership and architecture.`;
-    }],
-    ['review-codes-security', () => {
-      const p = firstMatch(paths, SECURITY_PATH);
-      if (p) return `${p} looks like auth, session, token, route handler, middleware or env code.`;
-      if (/dangerouslySetInnerHTML/.test(diffText)) return 'The diff uses dangerouslySetInnerHTML.';
-    }],
-    ['review-codes-react-hook-single-responsibility', () => {
-      const p = firstMatch(paths, HOOK_PATH);
-      if (p) return `${p} is a custom hook, so check it keeps one responsibility.`;
-    }],
-    ['review-codes-you-might-not-need-an-effect', () =>
-      /useEffect/.test(diffText) ? 'The diff touches useEffect, so check each Effect is really needed.' : undefined],
-    ['review-codes-avoid-conflicting-tailwind-classes', () =>
-      tsx.length && /^[+-].*className/m.test(diffText) ? `className changed in ${tsx[0]}, so check for conflicting Tailwind classes.` : undefined],
-    ['review-codes-bff-redundant-validation', () => {
-      const p = firstMatch(paths, BFF_PATH);
-      if (p) return `${p} is a BFF route handler, so check it does not repeat backend validation.`;
-    }],
-    ['review-codes-hook-first', () => {
-      const p = tsx.find((x) => /form|section/i.test(x)) ?? (/useFormContext|FormProvider|useForm\(/.test(diffText) ? tsx[0] : undefined);
-      if (p) return `${p} is form or section UI, so check state access is hook-first.`;
-    }],
-    ['review-codes-api-contract-models', () => {
-      const p = firstMatch(paths, API_MODEL_PATH);
-      if (p) return `${p} defines API calls or models, so check the contract types.`;
-    }],
-    ['review-codes-structure-module-feature', () => {
-      const p = firstMatch(paths, MODULE_PATH);
-      if (p) return `${p} is inside a module or feature folder, so check the folder structure.`;
-    }],
+    ['review-codes-code-quality', paths.filter(isSource), (p) => `${p} is a source file, so check it against repo standards.`],
+    ['review-codes-frontend-engineering', by(FRONTEND_FILE), (p) => `${p} is frontend code, so review state ownership and architecture.`],
+    ['review-codes-security', [...new Set([...by(SECURITY_PATH), ...inDiff(code, /dangerouslySetInnerHTML/)])],
+      (p) => (SECURITY_PATH.test(p) ? `${p} looks like auth, session, token, route handler, middleware or env code.` : 'The diff uses dangerouslySetInnerHTML.')],
+    ['review-codes-react-hook-single-responsibility', by(HOOK_PATH), (p) => `${p} is a custom hook, so check it keeps one responsibility.`],
+    ['review-codes-you-might-not-need-an-effect', inDiff(code, /useEffect/), () => 'The diff touches useEffect, so check each Effect is really needed.'],
+    ['review-codes-avoid-conflicting-tailwind-classes', inDiff(tsx, /^[+-].*className/m), (p) => `className changed in ${p}, so check for conflicting Tailwind classes.`],
+    ['review-codes-bff-redundant-validation', by(BFF_PATH), (p) => `${p} is a BFF route handler, so check it does not repeat backend validation.`],
+    ['review-codes-hook-first', [...new Set([...tsx.filter((x) => /form|section/i.test(x)), ...inDiff(tsx, /useFormContext|FormProvider|useForm\(/)])],
+      (p) => `${p} is form or section UI, so check state access is hook-first.`],
+    ['review-codes-api-contract-models', by(API_MODEL_PATH), (p) => `${p} defines API calls or models, so check the contract types.`],
+    ['review-codes-structure-module-feature', by(MODULE_PATH), (p) => `${p} is inside a module or feature folder, so check the folder structure.`],
   ];
 }
 
@@ -80,16 +60,23 @@ export function selectSkills({ files = [], available = [], profile = 'frontend',
   if (!PROFILES[profile]) throw new Error(`Unknown profile: ${profile}`);
   const paths = files.map(pathOf);
   const text = [diffText, ...files.map((f) => f.diff ?? '')].join('\n');
+  // A file's own part of the diff. Without per-file headers the whole diff counts for every file.
+  const chunks = text.split(/^(?=diff --git )/m);
+  const headed = chunks.some((c) => c.startsWith('diff --git '));
+  const own = (c, p) => {
+    const head = c.slice(0, c.indexOf('\n'));
+    return head.endsWith(` b/${p}`) || head.includes(` a/${p} `);
+  };
+  const diffOf = (p) => (headed ? chunks.filter((c) => c.startsWith('diff --git ') && own(c, p)).join('\n') : text);
   const installed = new Set(available.map(nameOf));
   const dropped = new Set(excluded);
   const candidates = [];
   const docsOnly = !paths.some(isSource);
-  for (const [skill, why] of docsOnly ? [] : rules(paths, text)) {
-    const reason = why();
-    if (reason) candidates.push({ skill, reason });
+  for (const [skill, matched, why] of docsOnly ? [] : rules(paths, diffOf)) {
+    if (matched.length) candidates.push({ skill, reason: why(matched[0]), files: matched });
   }
   for (const skill of extra) {
-    if (!candidates.some((c) => c.skill === skill)) candidates.push({ skill, reason: 'Added by your extra skills setting.' });
+    if (!candidates.some((c) => c.skill === skill)) candidates.push({ skill, reason: 'Added by your extra skills setting.', files: paths.filter(isSource) });
   }
   const selected = [];
   const skipped = docsOnly ? [{ skill: 'all review skills', reason: 'no source files changed' }] : [];

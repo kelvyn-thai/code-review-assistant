@@ -614,3 +614,65 @@ test('focusOutcome moves focus to the result when focus was lost or inside the p
     delete fakeDoc.body;
   }
 });
+
+const coverageDraft = () => {
+  const s = draftSession();
+  s.planned = { selected: [{ skill: 'review-codes-a', reason: 'src/config.ts is a source file.' }], skipped: [{ skill: 'review-codes-z', reason: 'not installed' }] };
+  s.draft.coverage = { skills: [
+    { skill: 'review-codes-a', files: ['src/config.ts'], loaded: ['SKILL.md', 'rules/a.md'], missing: ['rules/gone.md'], findings: 2, error: '',
+      checks: [{ file: 'src/config.ts', rule: 'Effect chains', outcome: 'FAIL', note: 'One Effect <b>feeds</b> another.' }, { file: 'src/config.ts', rule: 'Derived state', outcome: 'PASS', note: '' }, { file: 'src/config.ts', rule: '', outcome: 'NOT_VERIFIED', note: 'no outcome returned' }],
+      excluded: [{ kind: 'validation', file: 'src/config.ts', line: 9, rule: 'Cleanup', reason: 'Evidence is not on an added line of the diff' }, { kind: 'rewrite', kept: true, file: 'src/config.ts', line: 28, rule: '', reason: 'Rewrite rejected, original text kept' }] },
+    { skill: 'review-codes-b', files: ['src/config.ts'], loaded: ['SKILL.md'], missing: [], findings: 0, error: '', checks: [{ file: 'src/config.ts', rule: 'Folder layout', outcome: 'PASS', note: 'Flat.' }], excluded: [] },
+    { skill: 'review-codes-c', files: ['src/config.ts'], loaded: [], missing: [], findings: 0, error: 'claude_failed', ms: 65_000, checks: [{ file: 'src/config.ts', rule: '', outcome: 'ERROR', note: 'claude_failed' }], excluded: [] },
+  ] };
+  return s;
+};
+
+test('review skills show a coverage row per skill, also for a skill with no findings or one that failed', () => {
+  const root = new Node('div');
+  renderDetail(root, { mr, session: coverageDraft(), profiles, profile: 'frontend', ui: {} }, handlers);
+  const text = root.textContent;
+  assert.match(text, /review-codes-a1 file · 3 checks: 1 passed, 1 failed, 1 unverified · 2 findings, 1 left out/);
+  assert.match(text, /review-codes-b1 file · 1 check: 1 passed, 0 failed, 0 unverified · 0 findings, 0 left out/);
+  assert.match(text, /review-codes-cError \(claude_failed\) · 1m 05s/);
+  assert.doesNotMatch(text, /Incomplete review/);
+  assert.match(text, /src\/config\.ts is a source file\./);
+  assert.match(text, /Rules loaded: SKILL\.md, rules\/a\.md/);
+  assert.match(text, /Rule files not loaded: rules\/gone\.md/);
+  assert.match(text, /Failed Effect chains — One Effect <b>feeds<\/b> another\./, 'notes are text, never markup');
+  assert.match(text, /Not verified — no outcome returned/);
+  assert.match(text, /src\/config\.ts:9 Cleanup — Evidence is not on an added line of the diff/);
+  assert.match(text, /review-codes-z — not installed/);
+});
+
+test('an incomplete review says so above the draft', () => {
+  const s = coverageDraft();
+  s.draft.incomplete = true;
+  const root = new Node('div');
+  renderDetail(root, { mr, session: s, profiles, profile: 'frontend', ui: {} }, handlers);
+  assert.match(root.textContent, /Incomplete review: some skills did not finish/);
+});
+
+test('a coverage row stays open across a redraw', () => {
+  const root = new Node('div');
+  const ui = {};
+  const s = coverageDraft();
+  const rows = () => {
+    renderDetail(root, { mr, session: s, profiles, profile: 'frontend', ui }, handlers);
+    return root.find((n) => n.className === 'coverage');
+  };
+  const [first] = rows();
+  assert.ok(!first.open);
+  first.open = true;
+  first.handlers.toggle.forEach((fn) => fn({ target: first }));
+  assert.deepEqual(rows().map((r) => Boolean(r.open)), [true, false, false]);
+});
+
+test('a draft without coverage keeps the plain skill list', () => {
+  const s = draftSession();
+  s.planned = { selected: [{ skill: 'review-codes-a', reason: 'src/config.ts is a source file.' }], skipped: [] };
+  const root = new Node('div');
+  renderDetail(root, { mr, session: s, profiles, profile: 'frontend', ui: {} }, handlers);
+  assert.match(root.textContent, /review-codes-a — src\/config\.ts is a source file\./);
+  assert.doesNotMatch(root.textContent, /Rules loaded/);
+});

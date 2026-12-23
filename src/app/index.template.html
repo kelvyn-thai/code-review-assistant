@@ -160,6 +160,11 @@ summary{cursor:pointer;font-weight:700;min-height:32px;display:flex;align-items:
 summary::before{content:"";flex:none;width:6px;height:6px;margin:0 3px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg)}
 details[open]>summary::before{transform:rotate(45deg)}
 .plain{margin:4px 0;padding-left:18px}
+.coverage{margin-left:12px}
+.coverage>summary{font-weight:400;flex-wrap:wrap}
+.coverage>summary>span{margin-left:18px}
+.coverage>p{margin:4px 0 0 18px}
+.coverage>.plain{margin-left:18px;overflow-wrap:anywhere}
 .progress{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}
 .spinner{width:14px;height:14px;border:2px solid var(--n-200);border-top-color:var(--primary);border-radius:50%;animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}

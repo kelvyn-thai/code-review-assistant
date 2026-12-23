@@ -79,7 +79,14 @@
       polls += 1;
       if (scenario === 'review-error') return ok({ state: 'error', stage: 'review', error: { code: 'claude_failed', message: 'The review model run failed' } });
       if (polls < 3) return ok({ state: 'running', stage: ['diff', 'review', 'humanize'][polls - 1] });
-      return ok({ state: 'done', stage: 'done', result: { draftId: 'draft-1', headSha: draftSha(), findings: findings(), dropped: [{ reason: 'unrelated to the diff', count: 1 }], duplicatesSkipped: 1, skillsRun: ['review-codes-code-quality'], limitations: [] } });
+      return ok({ state: 'done', stage: 'done', result: { draftId: 'draft-1', headSha: draftSha(), findings: findings(), dropped: [{ reason: 'unrelated to the diff', count: 1 }], duplicatesSkipped: 1, skillsRun: ['review-codes-code-quality'], limitations: [], coverage: { skills: [
+        { skill: 'review-codes-code-quality', files: ['src/config.ts'], loaded: ['SKILL.md'], missing: [], findings: 3, error: '', ms: 74000,
+          checks: [{ file: 'src/config.ts', rule: 'Naming', outcome: 'PASS', note: 'Names follow the repository style.' }, { file: 'src/config.ts', rule: 'Glob patterns', outcome: 'FAIL', note: 'The glob also matches tooling.' }],
+          excluded: [{ kind: 'validation', file: 'src/config.ts', line: 3, rule: 'Dead code', reason: 'unrelated to the diff' }] },
+        { skill: 'review-codes-frontend-engineering', files: ['src/config.ts'], loaded: ['SKILL.md', 'references/architecture.md'], missing: [], findings: 0, error: '', ms: 52000,
+          checks: [{ file: 'src/config.ts', rule: 'State ownership', outcome: 'NOT_APPLICABLE', note: 'The file holds configuration only.' }, { file: 'src/config.ts', rule: 'Module boundaries', outcome: 'NOT_VERIFIED', note: 'The importing module was not available.' }],
+          excluded: [] },
+      ] } } });
     },
     review_cancel: () => { cancelled = true; return ok({ state: 'cancelled' }); },
     save_draft: ({ draftId, edits }) => ok({ draftId, included: edits.filter((e) => e.included).length }),
