@@ -248,3 +248,12 @@ Use concise English. Present relevant screenshots and reference links when revie
 The standard product lifecycle is:
 
 **Research → Design → Approval → Implementation → Independent Review → Visual QA → Release → Maintenance.**
+
+## UI Verification Gate
+
+Passing tests do not mean the UI works.
+
+- Every change to rendered UI is checked in a real browser on the running app (Chrome DevTools MCP or another browser tool): user flows, layout at a narrow and a desktop width, loading, empty, error and success states, the console, and a comparison with the approved reference.
+- Record it as the `ui` evidence report with screenshots, then publish it to the pull request with the rollout skill's `scripts/publish-verification.mjs`. The report format, the PASS / FAIL / BLOCKED verdict and the script are defined once in the `rollout-claude-artifact-app` skill (`references/review-and-remediation.md`); do not copy them here.
+- `main` requires the CI job and the `ui-verification` status. A UI feature is never reported as completed without that evidence.
+- The release workflow waits for a human reviewer on the `release` environment. Never approve it yourself.
