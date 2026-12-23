@@ -1,0 +1,58 @@
+{
+  "role": "ui",
+  "commit": "ef368363ce1a3076b9e957094a03f84303eb1317",
+  "verdict": "PASS",
+  "reviewer": "Claude Code session that wrote the change (Chrome DevTools)",
+  "summary": "Skill coverage rows, the incomplete-review warning and the existing draft and post confirmation, on the demo page with synthetic data",
+  "checks": {
+    "build": "pass",
+    "lint": "not configured",
+    "typecheck": "not configured",
+    "test": "pass"
+  },
+  "browser": "chrome-devtools",
+  "viewports": [
+    390,
+    1280
+  ],
+  "consoleErrors": 0,
+  "flows": [
+    "Add a merge request link, open it, run a review, expand both coverage rows (1280 px)",
+    "Select a comment, open the post confirmation, cancel: nothing was posted (1280 px)",
+    "Run a review where one skill timed out: warning and error row shown (390 px)",
+    "Run a review that fails: error shown, review can be run again (1280 px)"
+  ],
+  "states": {
+    "loading": "pass",
+    "empty": "pass",
+    "error": "pass",
+    "success": "pass",
+    "incomplete": "pass"
+  },
+  "reference": "The existing 1.8 page; the change adds rows inside the Review skills section with the existing tokens",
+  "deviations": [],
+  "screenshots": [
+    {
+      "file": "coverage-1280.png",
+      "caption": "Coverage per skill, 1280 px"
+    },
+    {
+      "file": "incomplete-390.png",
+      "caption": "Incomplete review with a timed-out skill, 390 px"
+    }
+  ],
+  "repro": [
+    "npm run demo",
+    "Paste https://gitlab.example.com/acme/dashboard/-/merge_requests/1537, press Add and open it",
+    "Press Run review, then open Review skills",
+    "For the failed review, open the page with #review-error"
+  ],
+  "knownIssues": [
+    "Chrome lists a form hint: 3 form fields have no id or name"
+  ],
+  "unverified": [
+    "The real Claude Artifact runtime",
+    "Screen reader",
+    "The incomplete state came from an altered demo response, because the demo has no such scenario"
+  ]
+}
