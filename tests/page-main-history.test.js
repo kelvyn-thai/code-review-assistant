@@ -37,7 +37,7 @@ const button = (root, text) => root.find((n) => n.tag === 'button' && n.textCont
 
 const titles = () => el('mr-list').find((n) => n.className === 'row-title').map((n) => n.textContent.split(' ')[0]);
 const chips = () => el('mr-list').find((n) => n.className.startsWith('chip history-')).map((n) => n.textContent);
-const show = (mode) => { el('history').value = mode; el('history').fire('change'); };
+const show = (mode) => el(`history-${mode}`).fire('click');
 
 test('the list opens on pending merge requests, and the filter reaches the reviewed ones without reviewing them twice', async () => {
   new Function('window', 'location', 'URLSearchParams', readFileSync(new URL('../demo/stub.js', import.meta.url), 'utf8'))(globalThis, globalThis.location, URLSearchParams);
