@@ -9,6 +9,7 @@ description: Reviews and refactors React useEffect usage — removes Effects tha
 
 - Canonical: `$review-codes-you-might-not-need-an-effect`
 - Source: [react.dev — You Might Not Need an Effect](https://react.dev/learn/you-might-not-need-an-effect), condensed. Bad/good code: [references/examples.md](references/examples.md).
+- License: adapted from "You Might Not Need an Effect", react.dev, by the React documentation authors, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); condensed and modified.
 - Example: `Use $review-codes-you-might-not-need-an-effect to review the useEffects in this component. Preserve behavior and say which Effects stay.`
 - Ask for the component and its callers if not available. Review-only requests do not authorize edits.
 

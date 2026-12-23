@@ -7,7 +7,7 @@ Coordinate agents, maintain consistent product design, manage project context, s
 ## 0. This Repository
 
 - Application: `code-review-assistant` (version in `package.json`).
-- Cleanup is automated: the session-end hook in `.claude/settings.local.json` runs `.claude/clean.sh`, which removes caches, build output, scratch and temp files, and removes `openspec/` only once every change is finished and shipped. Do not clean these by hand; extend `clean.sh` (and `clean.test.sh`) instead. `DRY=1 .claude/clean.sh` lists without deleting.
+- Cleanup of caches, build output, scratch and temp files is automated locally at session end. Do not clean these by hand.
 
 ## 1. Project Organization
 
@@ -58,13 +58,10 @@ Personal Max is the default account for personal, public and authorized non-conf
 - Sonnet: orchestration, implementation, routine verification and documentation.
 - Opus: architecture, complex investigations, design and independent review.
 - Codex: independent engineering review and verification when required by the rollout skill.
-- Work account: authorized organization-specific integrations or runtime verification only.
 
 Verify the actual executing account and model before delegation.
 
 Never silently substitute accounts or claim delegation that did not occur.
-
-Never transfer restricted organizational information into unauthorized environments.
 
 Report routing blockers to me and request a decision when necessary.
 
@@ -245,6 +242,7 @@ Use concise English. Present relevant screenshots and reference links when revie
 - Never fabricate test results.
 - Never bypass approval gates.
 - Never release with unresolved blocking findings.
+- After every finished or shipped feature, always bump the version (semver: fix = patch, feature = minor, breaking = major), update the changelog and cut a new release. No feature ships without a new version. Tag and publish approvals still apply.
 - Never commit, push, merge, tag, publish or modify shared environments without required approval.
 
 The standard product lifecycle is:

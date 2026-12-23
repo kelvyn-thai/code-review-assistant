@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.1]
+
+- The bundled `review-codes-you-might-not-need-an-effect` skill now states its source licence (react.dev, CC BY 4.0).
+- README no longer shows a stale version number; the UAT guide points to the Install section.
+- Local agent and planning folders are ignored.
+- No change to the page, the bridge or the installer.
+
 ## [1.8.0]
 
 - The link box moved to the top of the merge request list, above the filters, where it is wide enough to read a pasted link. The Slack search stays in the sidebar.

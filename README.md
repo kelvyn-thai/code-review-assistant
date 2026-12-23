@@ -68,7 +68,7 @@ Configuration is yours alone: the bridge keeps it in `~/.config/code-review-assi
 
 ## Status
 
-Version 1.1.0. Verified with automated tests and a fake-runtime demo in a real browser. The tests build the `claude` command line and prompt and run them against a fake `claude`; they do not prove that a real model resists prompt injection.
+Version: see `package.json`. Verified with automated tests and a fake-runtime demo in a real browser. The tests build the `claude` command line and prompt and run them against a fake `claude`; they do not prove that a real model resists prompt injection.
 
 OBSERVED once on 2026-12-21 (manual run, not part of CI): the real `claude` CLI and a fake `glab` with synthetic data. A planted `CLAUDE.md` and `.claude/settings.json` in the merge request were skipped and never written to disk, a hook canary file was not created, a planted instruction in the description was not followed, and the finding was anchored to the right added line. Probes with the real CLI (synthetic content) showed that, with `--setting-sources project` in an empty folder, a skill copied to `.claude/skills/<name>` loads (including one that lives only in `~/.agents/skills`), a user skill that was not copied is "Unknown skill", `Read` of a file outside the repository folder is refused, and a project hook does not run under `disableAllHooks`. In the smoke the humanize run loaded `humanizer` and `caveman`, but the rewrite was discarded because it changed backticked identifiers, so the original comment was kept. No real merge request was reviewed or posted to. The live Artifact path (`host:cra-bridge`, the Slack tool shapes) still needs a person to run [docs/uat.md](docs/uat.md); until then it is unverified.
 
@@ -98,4 +98,4 @@ See [SECURITY.md](SECURITY.md).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Exception: `skills/review-codes-you-might-not-need-an-effect/` is adapted from react.dev documentation and is CC BY 4.0.

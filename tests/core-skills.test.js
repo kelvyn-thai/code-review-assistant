@@ -15,7 +15,7 @@ const ALL = [
   'review-codes-structure-module-feature',
   'review-codes-comments',
   'review-codes-feature-qa',
-  'review-codes-casl-authorization-care',
+  'review-codes-casl-authorization',
 ];
 
 const names = (r) => r.selected.map((s) => s.skill);
@@ -105,7 +105,7 @@ test('path-trigger skills: hook-first, api-contract-models, structure-module-fea
 
 test('comments, feature-qa and casl are never auto-selected', () => {
   const r = run(['src/auth/session.ts', 'app/api/x/route.ts', 'src/hooks/useA.ts'], { diffText: '+// comment\n+useEffect\n+className' });
-  for (const n of ['review-codes-comments', 'review-codes-feature-qa', 'review-codes-casl-authorization-care']) {
+  for (const n of ['review-codes-comments', 'review-codes-feature-qa', 'review-codes-casl-authorization']) {
     assert.ok(!names(r).includes(n), n);
   }
 });

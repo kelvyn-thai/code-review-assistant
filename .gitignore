@@ -3,3 +3,9 @@ release-assets/
 .scratch/
 .scan-denylist
 .artifact/
+.DS_Store
+openspec/
+.claude/
+.agents
+.codex/
+.cursor/
