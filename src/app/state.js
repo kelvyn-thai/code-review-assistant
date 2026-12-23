@@ -199,7 +199,16 @@ export function describeError(e) {
   return { kind: 'review_error', code, message: e?.message || 'Something went wrong.', detail: '' };
 }
 
-export const countLabel = (total, shown, selected) => `${total} total · ${shown} shown · ${selected} selected`;
+export const countLabel = (shown, checked) => `${shown} shown · ${checked} checked`;
+
+export const PAGE_SIZE = 10;
+// One page of a list. The page number is clamped, so a filter that shortens the list never leaves an empty page.
+export function pageOf(items, page, size = PAGE_SIZE) {
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const at = Math.min(Math.max(0, Math.trunc(page) || 0), pages - 1);
+  const from = at * size;
+  return { items: items.slice(from, from + size), page: at, pages, from: items.length ? from + 1 : 0, to: Math.min(from + size, items.length), total: items.length };
+}
 
 export const elapsedLabel = (ms) => {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -218,7 +227,6 @@ export const isSafeLink = (url) => typeof url === 'string' && /^https:\/\//.test
 
 export const fileLabel = (f) => (f.inline && f.file ? `${f.file}:${f.line}` : 'MR comment');
 
-export const commentsText = (session) => (session.draft?.findings ?? []).filter((f) => session.selected.has(f.id)).map((f) => `${f.inline ? `${f.file}:${f.line}\n` : ''}${neutralizeQuickActions(f.comment)}`).join('\n\n---\n\n');
 
 // A fence longer than any backtick run inside, so reviewed code can never close it early.
 const fenced = (text) => {
@@ -226,6 +234,15 @@ const fenced = (text) => {
   return `${ticks}\n${String(text).replace(/\n+$/, '')}\n${ticks}`;
 };
 const oneLine = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+
+export const selectedFindings = (session) => (session.draft?.findings ?? []).filter((f) => session.selected.has(f.id));
+
+// Only the ticked comments, as Markdown that reads well pasted into a chat or an issue.
+export const commentsMarkdown = (mr, session) => [
+  // The title is the author's text: it must not mention people or run a quick action where this is pasted.
+  `## Review comments: ${neutralizeQuickActions(oneLine(mr?.title) || mrLabel(mr))}`,
+  ...selectedFindings(session).map((f) => `### ${f.severity} · ${f.inline && f.file ? `\`${f.file}:${f.line}\`` : 'MR comment'}\n\n${neutralizeQuickActions(f.comment)}`),
+].join('\n\n');
 
 // Every finding of the draft, ticked or not, as one Markdown brief for a coding agent. Reads the draft only.
 export function exportMarkdown(mr, session) {

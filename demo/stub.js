@@ -39,7 +39,8 @@
   const ok = (payload) => ({ payload, content: [{ type: 'text', text: JSON.stringify(payload) }] });
   const fail = (code, message) => ({ isError: true, content: [{ type: 'text', text: JSON.stringify({ code, message }) }] });
   const mrOf = (host, path, iid) => {
-    const known = MRS[iid];
+    // Any number under acme/bulk resolves, so a long list can be pasted to try paging.
+    const known = MRS[iid] ?? (path === 'acme/bulk' ? { projectPath: path, title: `Synthetic merge request ${iid}`, author: 'sam.okoye', authorName: 'Sam Okoye', assignees: iid % 2 ? ['Dana Reyes'] : [], sourceBranch: `feature/change-${iid}`, targetBranch: 'main' } : null);
     return known && known.projectPath === path ? { id: `${path}!${iid}`, url: `${BASE}/${path}/-/merge_requests/${iid}`, host, iid, state: 'opened', draft: false, headSha, ...known, review: reviewOf(`${path}!${iid}`) } : null;
   };
 

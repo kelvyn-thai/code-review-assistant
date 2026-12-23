@@ -10,11 +10,11 @@ The screenshots use synthetic data.
 
 A Claude Artifact page is the interface. A small local bridge runs on your machine and does the work that a web page cannot do: it calls `glab` and starts headless Claude with your skills. Slack is read through your own claude.ai connector. See [docs/architecture.md](docs/architecture.md).
 
-1. Pick a Slack channel, a date range and an assignee, then press **Find MRs**. Or paste merge request links.
+1. Paste merge request links and press **Add**, or pick a Slack channel and a date range and press **Find MRs**. The list shows ten merge requests a page; ticks and the open merge request are kept when you change page. The Slack search is in the sidebar, which collapses to a narrow rail.
 2. Select a merge request. The page shows which review skills apply to its changed files, and why.
 3. **Run review** reviews the real diff. Findings carry a severity, file and line, the issue, a recommendation and the code as evidence. Findings that are not on changed lines, or that repeat an existing MR comment, are dropped.
-4. Edit, exclude or select comments. Issue, recommendation and evidence are shown for every finding; only Suggestions are collapsed by default. If the humanize step rewrote a comment, **Restore original** brings back the text the review wrote.
-5. **Copy all comments** or **Export Markdown** gives every finding, ticked or not, as one Markdown brief you can paste into Claude Code or Codex to fix them. It posts nothing. **Copy comments** copies the ticked ones as they would read on GitLab, and **Post** sends them after a confirmation step. Inline comments are used when the line is in the diff, otherwise a merge request comment. Re-posting the same finding is blocked.
+4. Edit, exclude or select comments. Each card shows the comment that would be posted; its issue, recommendation and evidence are under **Details**. Suggestions are collapsed by default. If the humanize step rewrote a comment, **Restore original** brings back the text the review wrote.
+5. **Export Markdown** saves every finding, ticked or not, as one Markdown brief you can paste into Claude Code or Codex to fix them. It posts nothing. **Copy comments (n)** copies the ticked comments as Markdown (use **Select all** to copy every one), and **Post** sends them after a confirmation step. Inline comments are used when the line is in the diff, otherwise a merge request comment. Re-posting the same finding is blocked.
 6. When every selected comment is posted, the merge request is recorded as **Reviewed** at that commit, and one follow-up reply goes to the Slack thread where its link was found, mentioning the author. The confirmation step shows the message first. Turn it off or change it in Settings.
 7. The list shows **New** and **Updated** (new commits since your review) merge requests. Use **Show** to see Reviewed ones. The history is a file on your machine and survives restarts and updates.
 

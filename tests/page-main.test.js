@@ -74,12 +74,13 @@ test('the built page wiring runs find -> select -> review -> post against the de
   Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async (t) => { copied.push(t); } } }, configurable: true });
   const callsBefore = globalThis.__calls.length;
   const chipBefore = el('mr-list').find((n) => n.className.startsWith('chip review-'))[0].textContent;
-  button(el('detail'), 'Copy all comments').fire('click');
+  assert.equal(el('detail').find((n) => n.tag === 'button' && /copy all/i.test(n.textContent)).length, 0);
+  assert.equal(button(el('detail'), 'Copy comments (0)').disabled, true);
   button(el('detail'), 'Export Markdown').fire('click');
-  await until(() => copied.length === 1 && globalThis.__saved.length === 1);
+  await until(() => globalThis.__saved.length === 1);
   await until(() => el('detail').textContent.includes('Markdown file saved.'));
   assert.equal(globalThis.__saved[0].filename, 'review-acme-dashboard-1537.md');
-  assert.equal(globalThis.__saved[0].data, copied[0]);
+  copied.push(globalThis.__saved[0].data);
   for (const part of ['# Code review findings: Exclude tooling from test discovery', 'gitlab.example.com/acme/dashboard!1537', '`a1b2c3d`', '## 1. Major: `src/config.ts:28`', '## 2. Minor: `src/hooks/useItems.ts:42`', '## 3. Suggestion: no specific file', '> Consider one shared `PAGE_LIMIT` constant.']) assert.ok(copied[0].includes(part), part);
   assert.equal(globalThis.__calls.length, callsBefore);
   assert.equal(el('mr-list').find((n) => n.className.startsWith('chip review-'))[0].textContent, chipBefore);
@@ -93,6 +94,18 @@ test('the built page wiring runs find -> select -> review -> post against the de
   for (const sev of ['Major', 'Minor']) tick(el('detail'), (n) => n.attrs['aria-label']?.startsWith(`Include ${sev}`));
   assert.match(el('detail').textContent, /2 of 3 comments selected/);
   assert.equal(el('detail').find((n) => all(n))[0].indeterminate, true);
+
+  // Copy: only the two ticked comments, as Markdown, then the label says so until the selection changes.
+  const copyBtn = () => el('detail').find((n) => n.attrs['data-focus'] === 'copy')[0];
+  assert.deepEqual([copyBtn().textContent, copyBtn().disabled], ['Copy comments (2)', false]);
+  copyBtn().fire('click');
+  await until(() => copyBtn().textContent === '✓ Copied');
+  assert.equal(copied[1], '## Review comments: Exclude tooling from test discovery\n\n' + el('detail').find((n) => n.tag === 'textarea' && n.attrs['data-focus']?.startsWith('comment-')).slice(0, 2).map((a, i) => `### ${['Major', 'Minor'][i]} · \`${['src/config.ts:28', 'src/hooks/useItems.ts:42'][i]}\`\n\n${a.value}`).join('\n\n'));
+  assert.match(el('detail').textContent, /2 comments copied as Markdown\./);
+  navigator.clipboard.writeText = async () => { throw new Error('denied'); };
+  copyBtn().fire('click');
+  await until(() => el('detail').textContent.includes('Copy was blocked here.'));
+  assert.equal(copyBtn().textContent, 'Copy comments (2)');
 
   button(el('detail'), 'Post 2 comments').fire('click');
   assert.equal(el('confirm-dialog').open, true);

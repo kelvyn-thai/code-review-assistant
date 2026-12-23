@@ -26,7 +26,7 @@ Mark each as PASS, FAIL or NOT RUN. Record the Claude app version and the date.
 | 6 | Select a merge request | Review skills list with a reason per skill |
 | 7 | Run review on a small merge request in the throwaway project | Findings with file and line on changed lines, evidence shown, no unrelated issues |
 | 8 | Edit one comment, exclude another | Edits are saved to the bridge when the comment loses focus and again just before posting; the excluded one is not postable. A blank comment blocks Post and is marked |
-| 9 | Copy comments | Clipboard has the included comments |
+| 9 | With nothing ticked, look at Copy comments; tick two comments and press it | Disabled and reads `Copy comments (0)`; then `Copy comments (2)`, the clipboard has those two comments as Markdown, and the button reads `✓ Copied` for about two seconds or until the selection changes |
 | 10 | Post: cancel at the confirm dialog | Nothing posted |
 | 11 | Post: confirm | One inline and one merge-request-level comment appear in GitLab with a hidden marker; merge request not approved or merged |
 | 12 | Press Post again | Already-posted findings are skipped as duplicates |
@@ -53,7 +53,13 @@ Mark each as PASS, FAIL or NOT RUN. Record the Claude app version and the date.
 | 33 | Push a commit to that MR, Find MRs again | Row reads Updated and is back under Pending review |
 | 34 | Decline the Slack send when Claude asks, then press Send Slack follow-up and allow it | First: "Slack follow-up not sent", GitLab comments not repeated. Second: one reply in the thread |
 | 35 | Paste an MR link (not found through Slack) and post | No Slack reply, the page says there is no thread, nothing extra on GitLab |
-| 36 | With a draft open and nothing ticked, press Copy all comments, then Export Markdown | Clipboard and the saved `.md` file hold every finding with MR details, file, line, issue, recommendation, evidence and the edited comment; nothing is posted and the row status does not change |
+| 36 | With a draft open and nothing ticked, press Export Markdown | The saved `.md` file holds every finding with MR details, file, line, issue, recommendation, evidence and the edited comment; nothing is posted and the row status does not change |
+| 37 | Paste 50 merge request links and press Add | Ten rows a page with `1–10 of 50`; Previous is disabled on the first page and Next on the last; the list scrolls without moving the review pane |
+| 38 | Tick rows on two pages and open a merge request, then change page and come back | `Review checked (n)` counts ticks on every page; the ticks and the open merge request are unchanged |
+| 39 | Collapse the sidebar, reload, then use the rail's Slack button | A 48px rail with Slack, the three Show counts and Settings; still collapsed after reload on a wide window; the link box stays in view above the list; Slack opens the sidebar with focus in the channel field |
+| 40 | Narrow the window below 1200px, open the sidebar, press Escape | The sidebar opens over the panes, and Tab cannot reach the list or the review behind it; Escape closes it and focus returns to its button |
+| 41 | Narrow the window below 900px, open a merge request, press Back to list | One pane at a time; Back returns to the list on the same page with ticks kept |
+| 42 | Open a merge request with a long title, branch, file path and comment at 768, 900, 1200 and 1440px | No horizontal scroll and nothing clipped; the header shows branches, author and assignees; Select all, Copy and Post stay in view while the draft scrolls |
 
 ## Report
 

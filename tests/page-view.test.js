@@ -35,12 +35,25 @@ const noop = () => {};
 const handlers = { onProfile: noop, onRun: noop, onToggle: noop, onEdit: noop, onCopy: noop, onPost: noop, onCheck: noop, onSelect: noop, onCancel: noop, onConfirm: noop, onRetry: noop };
 const profiles = [{ value: 'frontend', label: 'Frontend' }];
 
-test('list rows show title, project, branches, state and review status, with text for every status', () => {
+test('list rows are two lines: title, project, author and review status; branches and assignees are in the review header', () => {
   const root = new Node('ul');
   const sessions = new Map([[mr.id, draftSession()]]);
   renderList(root, { mrs: [mr], visible: [mr], selectedId: mr.id, checked: new Set(), sessions }, handlers);
   const text = root.textContent;
-  for (const part of ['Exclude tooling from test discovery', 'acme/dashboard !1537', 'chore/x → main', 'Opened', 'Draft ready', 'Sam Okoye']) assert.ok(text.includes(part), part);
+  for (const part of ['Exclude tooling from test discovery', 'acme/dashboard !1537', 'Dana Reyes', 'Draft ready']) assert.ok(text.includes(part), part);
+  for (const part of ['chore/x', 'Sam Okoye', 'Opened']) assert.equal(text.includes(part), false, part);
+  const row = root.find((n) => n.tag === 'li')[0];
+  assert.deepEqual([row.className, row.attrs['data-status'], row.find((n) => n.className === 'row-main')[0].attrs.title], ['row is-selected', 'draft_ready', mr.title]);
+  const closed = new Node('ul');
+  renderList(closed, { mrs: [mr], visible: [{ ...mr, state: 'merged', draft: true }], selectedId: null, checked: new Set(), sessions: new Map() }, handlers);
+  assert.ok(closed.textContent.includes('Merged') && closed.textContent.includes('Draft'));
+
+  const head = new Node('section');
+  renderDetail(head, { mr, session: draftSession(), profiles, profile: 'frontend', ui: {} }, handlers);
+  const top = head.find((n) => n.className === 'detail-head')[0];
+  for (const part of ['!1537', 'acme/dashboard', 'chore/x', '→', 'main', 'Author', 'Dana Reyes', 'Assignees', 'Sam Okoye']) assert.ok(top.textContent.includes(part), part);
+  renderDetail(head, { mr: { ...mr, assignees: [] }, session: draftSession(), profiles, profile: 'frontend', ui: {} }, handlers);
+  assert.match(head.find((n) => n.className === 'detail-head')[0].textContent, /Assignees.*none/);
   assert.equal(root.find((n) => n.tag === 'input').length, 1);
   assert.ok(root.find((n) => n.attrs['aria-label']?.includes('Select !1537')).length);
 });
@@ -64,7 +77,7 @@ test('detail draft shows count, severity, location chips, collapsed suggestions,
   const s = draftSession();
   const refs = renderDetail(root, { mr, session: s, profiles, profile: 'frontend', ui: {} }, handlers);
   const text = root.textContent;
-  for (const part of ['Review draft', '1 of 2 comments selected', 'Select all', 'Post 1 comment', 'Major', 'src/config.ts:28', 'Suggestions (1)', 'MR comment', 'Left out: 1 unrelated to the diff.', 'Confirm before posting', 'Copy comments', 'Run review again']) assert.ok(text.includes(part), part);
+  for (const part of ['Review draft', '1 of 2 comments selected', 'Select all', 'Post 1 comment', 'Major', 'src/config.ts:28', 'Suggestions (1)', 'MR comment', 'Left out: 1 unrelated to the diff.', 'Nothing is posted until you confirm', 'Copy comments (1)', 'Run review again']) assert.ok(text.includes(part), part);
   const area = root.find((n) => n.tag === 'textarea')[0];
   assert.equal(area.value, 'Fix <b>this</b>');
   assert.equal(root.find((n) => n.tag === 'b').length, 0);
@@ -106,7 +119,7 @@ test('a comment card collapses to its checkbox, severity and location, and keeps
   const draw = () => renderDetail(root, { mr, session: s, profiles, profile: 'frontend', ui }, { ...handlers, onEdit: (id, text) => { s.draft.findings.find((f) => f.id === id).comment = text; } });
   let refs = draw();
   const card = () => root.find((n) => n.className === 'finding')[0];
-  const fold = () => card().find((n) => n.tag === 'button' && n.attrs['aria-label']?.startsWith('Details for'))[0];
+  const fold = () => card().find((n) => n.attrs['data-focus'] === 'fold-f1')[0];
   const body = () => card().find((n) => n.className === 'finding-body')[0];
   const area = () => card().find((n) => n.tag === 'textarea')[0];
   assert.deepEqual([fold().textContent, fold().attrs['aria-expanded'], Boolean(body().hidden)], ['Collapse', 'true', false]);
@@ -115,7 +128,7 @@ test('a comment card collapses to its checkbox, severity and location, and keeps
   area().value = 'edited text';
   area().handlers.input[0]({ target: area() });
   fold().click();
-  assert.deepEqual([fold().textContent, fold().attrs['aria-expanded'], body().hidden], ['Expand', 'false', true]);
+  assert.deepEqual([fold().textContent, fold().attrs['aria-expanded'], body().hidden, fold().attrs['aria-label']], ['Expand', 'false', true, 'Expand Major: Glob matches tooling']);
   const head = card().find((n) => n.className === 'finding-head')[0];
   assert.equal(head.find((n) => n === body()).length, 0);
   assert.equal(head.find((n) => n.tag === 'input')[0].checked, true);
@@ -267,16 +280,20 @@ const detailOf = (session, ui = {}) => {
   return { root, refs };
 };
 
-test('each finding shows labeled issue, recommendation and evidence, and the MR URL is visible text', () => {
+test('each finding shows labeled issue, recommendation and evidence, and the header has one link to the merge request', () => {
   const { root } = detailOf(draftSession());
-  for (const part of ['Issue: Glob matches tooling', 'Recommendation: Exclude tools', 'Evidence:', 'gitlab.example.com/acme/dashboard!1537']) assert.ok(root.textContent.includes(part), part);
-  assert.equal(root.find((n) => n.tag === 'a' && n.attrs.href === mr.url && n.textContent === 'gitlab.example.com/acme/dashboard!1537').length, 1);
+  for (const part of ['Issue: Glob matches tooling', 'Recommendation: Exclude tools', 'Evidence:']) assert.ok(root.textContent.includes(part), part);
+  const links = root.find((n) => n.tag === 'a' && n.attrs.href === mr.url);
+  assert.deepEqual(links.map((n) => [n.textContent, n.attrs.target, n.attrs.rel]), [[mr.title, '_blank', 'noopener noreferrer']]);
+  const unsafe = new Node('section');
+  renderDetail(unsafe, { mr: { ...mr, url: 'javascript:alert(1)' }, session: draftSession(), profiles, profile: 'frontend', ui: {} }, handlers);
+  assert.equal(unsafe.find((n) => n.tag === 'a').length, 0);
   assert.doesNotMatch(root.textContent, /Possible duplicate/);
 });
 
-test('issue, recommendation and evidence are always visible for every finding, with no per-finding disclosure', () => {
+test('issue, recommendation and evidence sit in a Details disclosure per finding, closed by default', () => {
   const { root } = detailOf(draftSession());
-  assert.equal(root.find((n) => n.tag === 'details' && n.className === 'evidence').length, 0);
+  assert.deepEqual(root.find((n) => n.tag === 'details' && n.className === 'more').map((n) => [Boolean(n.open), n.children[0].textContent]), [[false, 'Details'], [false, 'Details']]);
   assert.equal(root.find((n) => n.tag === 'div' && n.className === 'evidence').length, 2);
   assert.equal(root.find((n) => n.tag === 'details').filter((n) => n.className === 'suggestions').length, 1);
   assert.equal(root.find((n) => n.tag === 'details' && n.className === 'suggestions')[0].open, undefined);
@@ -357,8 +374,9 @@ test('the reason Run review is disabled sits next to the button and is linked wi
   const note = root.find((n) => n.attrs.id === 'run-reason')[0];
   assert.match(note.textContent, /Run review is unavailable: no source files changed/);
   assert.equal(refs.run.attrs['aria-describedby'], 'run-reason');
-  const idx = root.children.indexOf(note);
-  assert.ok(idx > 0 && root.children[idx - 1].className === 'controls');
+  const body = root.find((n) => n.className === 'detail-body')[0];
+  const idx = body.children.indexOf(note);
+  assert.ok(idx > 0 && body.children[idx - 1].className === 'controls');
 });
 
 test('the review panel says which Claude account will see the code, or warns that it is signed out', () => {
@@ -395,36 +413,106 @@ test('a humanized comment offers Restore original, which calls back with the fin
   assert.equal(again.find((n) => n.textContent === 'Restore original').length, 0);
 });
 
-test('Copy comments shows its result next to the button as a status', async () => {
+test('Copy comments is off with nothing ticked, counts the ticked comments, and shows Copied until the selection changes', async () => {
   const root = new Node('section');
-  const refs = renderDetail(root, { mr, session: draftSession(), profiles, profile: 'frontend', ui: {} }, { ...handlers, onCopy: async () => 'Comments copied.' });
+  const s = draftSession();
+  s.selected.clear();
+  let result = { ok: true, text: '1 comment copied as Markdown.' };
+  const refs = renderDetail(root, { mr, session: s, profiles, profile: 'frontend', ui: {} }, { ...handlers, onCopy: async () => result });
   assert.equal(refs.copyMsg.attrs.role, 'status');
-  await root.find((n) => n.tag === 'button' && n.textContent === 'Copy comments')[0].handlers.click[0]();
-  assert.equal(refs.copyMsg.textContent, 'Comments copied.');
+  assert.deepEqual([refs.copy.textContent, refs.copy.disabled], ['Copy comments (0)', true]);
+  s.selected.add('f1');
+  updateCounts(refs, s);
+  assert.deepEqual([refs.copy.textContent, refs.copy.disabled], ['Copy comments (1)', false]);
+
+  await refs.copy.handlers.click[0]();
+  assert.deepEqual([refs.copy.textContent, refs.copy.className, refs.copyMsg.textContent], ['✓ Copied', 'btn is-done', '1 comment copied as Markdown.']);
+  s.selected.add('f2');
+  updateCounts(refs, s);
+  assert.deepEqual([refs.copy.textContent, refs.copy.className, refs.copyMsg.textContent], ['Copy comments (2)', 'btn', '']);
+
+  // A refused clipboard leaves the label alone and says what to do instead.
+  result = { ok: false, text: 'Copy was blocked here. Select the comment text and copy it by hand.' };
+  await refs.copy.handlers.click[0]();
+  assert.deepEqual([refs.copy.textContent, refs.copyMsg.className, refs.copyMsg.textContent], ['Copy comments (2)', 'bar-msg small invalid', result.text]);
+  s.selected.clear();
+  updateCounts(refs, s);
+  assert.deepEqual([refs.copy.disabled, refs.copyMsg.textContent], [true, '']);
 });
 
-test('Copy all comments and Export Markdown sit in the draft heading, report their result, and need a draft with findings', async () => {
+test('Copied goes back to the count after a short delay', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const root = new Node('section');
+  const refs = renderDetail(root, { mr, session: draftSession(), profiles, profile: 'frontend', ui: {} }, { ...handlers, onCopy: async () => ({ ok: true, text: 'done' }) });
+  await refs.copy.handlers.click[0]();
+  assert.equal(refs.copy.textContent, '✓ Copied');
+  t.mock.timers.tick(1999);
+  assert.equal(refs.copy.textContent, '✓ Copied');
+  t.mock.timers.tick(1);
+  assert.deepEqual([refs.copy.textContent, refs.copyMsg.textContent], ['Copy comments (1)', '']);
+});
+
+test('the action bar is pinned outside the scrolling draft and holds Select all, Copy and Post; Export Markdown is the only heading action', async () => {
   const root = new Node('section');
   const ran = [];
-  const on = { ...handlers, onCopyAll: async () => (ran.push('copy'), 'All comments copied as Markdown.'), onExport: async () => (ran.push('export'), 'Markdown file saved.') };
+  const on = { ...handlers, onExport: async () => (ran.push('export'), 'Markdown file saved.') };
   const refs = renderDetail(root, { mr, session: draftSession(), profiles, profile: 'frontend', ui: {}, canSave: true }, on);
-  const head = root.find((n) => n.className === 'draft-head')[0];
-  const btn = (text) => head.find((n) => n.tag === 'button' && n.textContent === text)[0];
+  assert.deepEqual(root.children.map((n) => n.className), ['detail-head', 'detail-body', 'footer-bar']);
+  const bar = root.children[2];
+  assert.deepEqual(bar.find((n) => n.tag === 'button').map((n) => n.attrs['data-focus']), ['copy', 'post']);
+  assert.equal(bar.find((n) => n.attrs['data-focus'] === 'select-all').length, 1);
+  assert.ok(bar.textContent.includes('1 of 2 comments selected'));
+  const headButtons = () => root.find((n) => n.className === 'draft-head')[0].find((n) => n.tag === 'button');
+  assert.deepEqual(headButtons().map((n) => n.textContent), ['Export Markdown']);
   assert.equal(refs.exportMsg.attrs.role, 'status');
-  await btn('Copy all comments').handlers.click[0]();
-  assert.equal(refs.exportMsg.textContent, 'All comments copied as Markdown.');
-  await btn('Export Markdown').handlers.click[0]();
-  assert.deepEqual([ran, refs.exportMsg.textContent], [['copy', 'export'], 'Markdown file saved.']);
+  await headButtons()[0].handlers.click[0]();
+  assert.deepEqual([ran, refs.exportMsg.textContent], [['export'], 'Markdown file saved.']);
+  assert.equal(root.find((n) => n.tag === 'button' && /copy all/i.test(n.textContent)).length, 0);
 
-  // No way to save a file in this view: the copy stays, the export is not offered.
+  // No way to save a file in this view: the export is not offered.
   renderDetail(root, { mr, session: draftSession(), profiles, profile: 'frontend', ui: {} }, on);
-  const texts = root.find((n) => n.className === 'draft-head')[0].find((n) => n.tag === 'button').map((n) => n.textContent);
-  assert.deepEqual(texts, ['Copy all comments']);
+  assert.deepEqual(headButtons(), []);
 
   const empty = draftSession();
   empty.draft = { ...empty.draft, findings: [] };
   renderDetail(root, { mr, session: empty, profiles, profile: 'frontend', ui: {}, canSave: true }, on);
-  assert.deepEqual(root.find((n) => n.className === 'draft-head')[0].find((n) => n.tag === 'button').map((n) => n.disabled), [true, true]);
+  assert.deepEqual(headButtons().map((n) => n.disabled), [true]);
+});
+
+test('a card keeps the comment in view and its issue, recommendation and evidence closed until opened; a collapsed card previews the comment', () => {
+  const root = new Node('section');
+  const s = draftSession();
+  s.draft = { ...s.draft, findings: [{ ...findings[0], severity: 'Critical', comment: 'Line one.\n\nLine two.' }] };
+  const ui = {};
+  const draw = () => renderDetail(root, { mr, session: s, profiles, profile: 'frontend', ui }, handlers);
+  draw();
+  const card = () => root.find((n) => n.className === 'finding')[0];
+  const more = () => card().find((n) => n.tag === 'details' && n.className === 'more')[0];
+  assert.deepEqual([card().attrs['data-sev'], card().attrs['data-on'], Boolean(more().open)], ['critical', 'true', false]);
+  assert.ok(more().textContent.includes('Issue: Glob matches tooling'));
+  more().open = true;
+  more().handlers.toggle[0]({ target: more() });
+  draw();
+  assert.equal(more().open, true);
+  const preview = () => card().find((n) => n.className === 'preview small muted')[0];
+  assert.equal(preview().hidden, true);
+  card().find((n) => n.attrs['data-focus'] === 'fold-f1')[0].click();
+  assert.deepEqual([preview().hidden, preview().textContent], [false, 'Line one. Line two.']);
+  s.selected.clear();
+  updateCounts(draw(), s);
+  assert.equal(card().attrs['data-on'], 'false');
+});
+
+test('the review body keeps its scroll position across a redraw and starts at the top for another merge request', () => {
+  const root = new Node('section');
+  const ui = {};
+  const body = () => root.find((n) => n.className === 'detail-body')[0];
+  renderDetail(root, { mr, session: draftSession(), profiles, profile: 'frontend', ui }, handlers);
+  body().scrollTop = 240;
+  renderDetail(root, { mr, session: draftSession(), profiles, profile: 'frontend', ui }, handlers);
+  assert.equal(body().scrollTop, 240);
+  renderDetail(root, { mr: { ...mr, id: 'other!1' }, session: draftSession(), profiles, profile: 'frontend', ui }, handlers);
+  assert.equal(body().scrollTop, undefined);
 });
 
 test('failed comments show readable text, not the raw code', () => {

@@ -186,7 +186,8 @@ test('new bridge error codes have readable copy', () => {
 
 test('copied comments cannot run GitLab quick actions when pasted', () => {
   const s = sessionWith([finding('1', 'Major', { comment: 'Looks wrong.\n/approve\n  /merge @alice' })]);
-  const text = S.commentsText(s);
+  const text = S.commentsMarkdown({ title: 'Fix @all bug' }, s);
+  assert.doesNotMatch(text, /@all/);
   assert.doesNotMatch(text, /^\s*\//m);
   assert.doesNotMatch(text, /@alice/);
   assert.match(text, /&#47;approve/);
@@ -249,4 +250,26 @@ test('the Markdown export holds every finding with its details, whatever is tick
   assert.equal(S.exportMarkdown(mr, S.newSession()).includes('- Findings: 0\n'), true);
   assert.equal(S.exportName(mr), 'review-acme-web-7.md');
   assert.equal(S.exportName({ projectPath: '../../etc/pass wd', iid: 'x' }), 'review-..-..-etc-pass-wd-0.md');
+});
+
+test('pageOf returns ten per page with a range, and clamps a page that no longer exists', () => {
+  const items = Array.from({ length: 50 }, (_, i) => i);
+  assert.deepEqual(S.pageOf(items, 0), { items: items.slice(0, 10), page: 0, pages: 5, from: 1, to: 10, total: 50 });
+  assert.deepEqual([S.pageOf(items, 4).from, S.pageOf(items, 4).to], [41, 50]);
+  assert.deepEqual([S.pageOf(items, 9).page, S.pageOf(items, -3).page, S.pageOf(items, NaN).page], [4, 0, 0]);
+  assert.deepEqual(S.pageOf(items.slice(0, 11), 1).items, [10]);
+  assert.deepEqual([S.pageOf(items.slice(0, 10), 0).pages, S.pageOf(items.slice(0, 1), 0).to], [1, 1]);
+  assert.deepEqual(S.pageOf([], 3), { items: [], page: 0, pages: 1, from: 0, to: 0, total: 0 });
+});
+
+test('copied comments are Markdown with only the ticked findings, in draft order', () => {
+  const s = sessionWith([finding('1', 'Major', { comment: 'First.' }), finding('2', 'Minor', { comment: 'Second.' }), finding('3', 'Suggestion', { inline: false, file: '', comment: 'Third.' })]);
+  s.selected = new Set(['3', '1']);
+  const f = s.draft.findings[0];
+  assert.equal(S.commentsMarkdown({ title: 'Fix  the\nlist' }, s), `## Review comments: Fix the list\n\n### Major · \`${f.file}:${f.line}\`\n\nFirst.\n\n### Suggestion · MR comment\n\nThird.`);
+  assert.equal(S.selectedFindings(s).length, 2);
+});
+
+test('the inbox count names what is shown and what is checked', () => {
+  assert.equal(S.countLabel(50, 2), '50 shown · 2 checked');
 });
