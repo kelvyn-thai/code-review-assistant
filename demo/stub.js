@@ -8,7 +8,7 @@
   const HOST = 'gitlab.example.com';
   const BASE = 'https://gitlab.example.com';
   const MRS = {
-    1537: { projectPath: 'acme/dashboard', title: 'Exclude tooling from test discovery', author: 'dana.reyes', authorName: 'Dana Reyes', assignees: ['Sam Okoye'], sourceBranch: 'chore/exclude-tooling-tests', targetBranch: 'main' },
+    1537: { projectPath: 'acme/dashboard', title: 'Exclude tooling from test discovery', author: 'dreyes97', authorName: 'D. Reyes', assignees: ['Sam Okoye'], sourceBranch: 'chore/exclude-tooling-tests', targetBranch: 'main' },
     1538: { projectPath: 'acme/dashboard', title: 'Refine CI configuration', author: 'Sam Okoye', assignees: ['Dana Reyes'], sourceBranch: 'ci/refine-pipeline', targetBranch: 'main' },
     624: { projectPath: 'acme/portal', title: 'Fix empty state', author: 'lee.tran', authorName: 'Lee Tran', assignees: ['Sam Okoye', 'Lee Tran'], sourceBranch: 'fix/empty-state', targetBranch: 'develop' },
     9999: { projectPath: 'acme/design-system-components-library', title: 'Refactor the extremely long named customer onboarding workflow validation module so that every optional field supports pagination', author: 'Alexandria-Montgomery Featherstone-Haugh', assignees: [], sourceBranch: 'feature/a-really-long-branch-name-that-keeps-going-and-going-for-layout-checks', targetBranch: 'main' },
@@ -31,7 +31,7 @@
     { id: 'C0123456790', name: 'a-very-long-channel-name-used-to-check-select-width-on-small-screens' },
   ];
   const slackMessages = () => ({ messages: [
-    { ts: `${nowSec - 3600}.000100`, user: 'U0DANA00001', user_name: 'Dana Reyes', text: `Please review <${BASE}/acme/dashboard/-/merge_requests/1537|!1537> when you can` },
+    { ts: `${nowSec - 3600}.000100`, user: scenario === 'owner-unknown' ? '' : 'U0DANA00001', user_name: 'Dana Reyes', text: `Please review <${BASE}/acme/dashboard/-/merge_requests/1537|!1537> when you can` },
     { ts: `${nowSec - 7200}.000200`, user: 'U0SAM000002', user_name: 'Sam Okoye', text: `Two more: ${BASE}/acme/dashboard/-/merge_requests/1538 and ${BASE}/acme/portal/-/merge_requests/624/diffs.` },
     { ts: `${nowSec - 86400 * 30}.000300`, user: 'U0LEE000003', user_name: 'Lee Tran', text: `Old one ${BASE}/acme/portal/-/merge_requests/1` },
   ] });
@@ -115,7 +115,6 @@
   const slack = {
     slack_list_user_channels: () => ok({ channels }),
     slack_read_channel: () => (scenario === 'slack-unverified' ? ok({ weird: 42 }) : ok(slackMessages())),
-    slack_search_users: ({ query }) => ok({ results: scenario === 'owner-unknown' ? 'No users found.' : `${query} (U0FOUND0009)` }),
     slack_send_message: (input) => {
       slackSends += 1;
       if (scenario === 'follow-up-failure' && slackSends === 1) return fail('upstream_error', 'Slack did not accept the message');

@@ -114,7 +114,7 @@ test('the built page wiring runs find -> select -> review -> post against the de
   await until(() => el('detail').textContent.includes('2 posted'));
   await until(() => el('detail').textContent.includes('Follow-up sent to the Slack thread.'));
   assert.match(el('detail').textContent, /Reviewed at this commit\. Slack follow-up: sent\./);
-  // The reply went to the thread the link was found in, mentions the poster who is the author, and GitLab got no general note.
+  // The reply went to the thread the link was found in, mentions the Slack sender (GitLab author dreyes97 has another name), and GitLab got no general note.
   assert.equal(globalThis.__slackSent.length, 1);
   assert.match(globalThis.__slackSent[0].thread_ts, /^\d+\.000100$/);
   assert.deepEqual([globalThis.__slackSent[0].channel_id, globalThis.__slackSent[0].message], ['C0123456789', "Hi <@U0DANA00001>, I've left some friendly feedback on your MR. Kindly review it when you have a chance. Thank you!"]);

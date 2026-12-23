@@ -209,29 +209,6 @@ test('object messages keep their thread, a reply keeps its parent thread, and te
   assert.equal(parseMessages({ messages: `${TRANSCRIPT}\n=== Message from X (U0XXXXXXXX1) at now ===\n> ${U2}` }).messages.length, 1);
 });
 
-const owner = (reply, input) => {
-  const calls = [];
-  const client = slackClient(async (server, tool, args) => { calls.push([server, tool, args]); return typeof reply === 'function' ? reply() : reply; });
-  return client.findOwner(input).then((id) => ({ id, calls }));
-};
-
-test('the owner is the poster when the names match, else exactly one search hit that names the author, else nobody', async () => {
-  const dana = { id: 'U0DANA00001', name: 'Dana Reyes', email: 'dana.reyes@example.com' };
-  assert.deepEqual(await owner(null, { poster: dana, author: 'dreyes', authorName: 'dana reyes' }), { id: 'U0DANA00001', calls: [] });
-  assert.equal((await owner(null, { poster: { ...dana, name: 'D.' }, author: 'dana.reyes', authorName: '' })).id, 'U0DANA00001');
-
-  const searched = await owner({ results: 'Lee Tran (U0LEE000003) lee@example.com' }, { poster: dana, author: 'lee.tran', authorName: 'Lee Tran' });
-  assert.equal(searched.id, 'U0LEE000003');
-  assert.deepEqual(searched.calls, [['Slack', 'slack_search_users', { query: 'Lee Tran' }]]);
-
-  const lee = { poster: null, author: 'lee.tran', authorName: 'Lee Tran' };
-  assert.equal((await owner({ results: 'Lee Tran (U0LEE000003), Lee Tran (U0LEE000004)' }, lee)).id, null);
-  assert.equal((await owner({ results: 'Leigh Trang (U0LEE000003)' }, lee)).id, null);
-  assert.equal((await owner({ results: 'Lee Tran UNDEFINED WORKSPACE' }, lee)).id, null);
-  assert.equal((await owner('No users found.', lee)).id, null);
-  assert.deepEqual(await owner(null, { poster: null, author: '', authorName: '' }), { id: null, calls: [] });
-});
-
 test('the reply goes to the thread with the known arguments, and a non-Slack thread is never sent', async () => {
   const calls = [];
   const client = slackClient(async (...args) => { calls.push(args); return { ok: true }; });

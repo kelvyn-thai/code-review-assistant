@@ -1,4 +1,4 @@
-import { renderFollowUp, slackThread } from '../core/follow-up.js';
+import { renderFollowUp, slackThread, SLACK_USER } from '../core/follow-up.js';
 import { neutralizeQuickActions } from '../core/post.js';
 
 export const REVIEW_STATUS = {
@@ -137,18 +137,27 @@ export function describePostError(e, step) {
   return { kind: 'post_error', code: base.code, step, message: `${lead} Your draft and edits are kept here.`, detail: base.message };
 }
 
-export const ownerName = (mr) => mr?.authorName || mr?.author || 'the author';
+// Slack name of whoever shared the link. Never the GitLab author: the two systems name people differently.
+export const ownerName = (mr) => mr?.slack?.poster?.name || 'the person who shared it';
 
 // The thread to reply in: the one recorded with the review (where the link was first found), else where it was found now.
 export const threadOf = (mr) => slackThread(mr?.review?.slack) ?? slackThread(mr?.slack);
 
 // The Slack reply as it will read, or '' when this post will not send one.
-export const followUpText = (config, mr) => (config?.followUpEnabled && mr?.review?.notify !== 'sent' && threadOf(mr) ? renderFollowUp(config.followUpTemplate, `@${ownerName(mr)}`) : '');
+// The Slack user id to mention: the sender of the message the link was found in, only when that is the thread replied to.
+export const senderOf = (mr) => {
+  const thread = threadOf(mr);
+  const found = slackThread(mr?.slack);
+  const id = mr?.slack?.poster?.id ?? '';
+  return thread && found && thread.channelId === found.channelId && thread.threadTs === found.threadTs && SLACK_USER.test(id) ? id : null;
+};
+
+export const followUpText = (config, mr) => (config?.followUpEnabled && mr?.review?.notify !== 'sent' && senderOf(mr) ? renderFollowUp(config.followUpTemplate, `@${ownerName(mr)}`) : '');
 
 const NOTIFY_COPY = {
   sent: ['ok', 'Follow-up sent to the Slack thread.'],
   no_thread: ['info', 'No Slack follow-up: this merge request was not found in a Slack channel, so there is no thread to reply in.'],
-  owner_not_found: ['warn', 'Slack follow-up not sent: the merge request author could not be matched to one Slack user. Nothing was posted to GitLab in its place.'],
+  owner_not_found: ['warn', 'Slack follow-up not sent: the Slack message that shared this merge request, or its sender, could not be identified. Find the merge request from its Slack channel again, then retry. Nothing was posted to GitLab in its place.'],
   failed: ['warn', 'Slack follow-up not sent. Send it again below; review comments are not posted again.'],
   unrecorded: ['warn', 'The follow-up is in the Slack thread, but the bridge could not record it. Retry below to record it; the message is not sent again.'],
 };

@@ -6,7 +6,7 @@ import { connectorCaller } from '../adapters/connector.js';
 import { stateStore } from '../adapters/storage.js';
 import { bridgeClient, isBridgeOffline, pollReview } from '../adapters/bridge.js';
 import { slackClient, UNVERIFIED } from '../adapters/slack.js';
-import { RANGE_PRESETS, UNASSIGNED, HISTORY_FILTERS, newSession, assigneesOf, filterByAssignee, filterByHistory, historyOf, threadOf, notifyNotice, mergeMrs, selectAll, postableIds, postSummary, editsFor, applyPostResults, followUpText, describeError, describePostError, describeSave, hasUnpostedWork, commentProblems, commentsMarkdown, selectedFindings, exportMarkdown, exportName, countLabel, pageOf, elapsedLabel, normalizePrefs, parseExcluded, mrLabel, ignoredLinksNote } from './state.js';
+import { RANGE_PRESETS, UNASSIGNED, HISTORY_FILTERS, newSession, assigneesOf, filterByAssignee, filterByHistory, historyOf, threadOf, senderOf, notifyNotice, mergeMrs, selectAll, postableIds, postSummary, editsFor, applyPostResults, followUpText, describeError, describePostError, describeSave, hasUnpostedWork, commentProblems, commentsMarkdown, selectedFindings, exportMarkdown, exportName, countLabel, pageOf, elapsedLabel, normalizePrefs, parseExcluded, mrLabel, ignoredLinksNote } from './state.js';
 import { renderBanner, renderList, renderDetail, renderConfirm, renderAsk, renderSettings, updateCounts, openDialog, closeDialog, preserveFocus, focusOutcome, progressText, h } from './view.js';
 
 const $ = (id) => document.getElementById(id);
@@ -144,7 +144,7 @@ function wireNav() {
 
 function drawDetail() {
   const mr = selectedMr();
-  app.refs = renderDetail($('detail'), { mr, session: mr ? sessionOf(mr.id) : null, profiles: PROFILE_OPTIONS, profile: app.profile, ui: app.ui, extraSkills: app.config?.extraSkills ?? [], account: app.account, configDir: app.configDir, canSave: Boolean(downloads), canNotify: Boolean(app.config?.followUpEnabled && threadOf(mr) && mr && sessionOf(mr.id).notice?.status !== 'owner_not_found') }, detailHandlers);
+  app.refs = renderDetail($('detail'), { mr, session: mr ? sessionOf(mr.id) : null, profiles: PROFILE_OPTIONS, profile: app.profile, ui: app.ui, extraSkills: app.config?.extraSkills ?? [], account: app.account, configDir: app.configDir, canSave: Boolean(downloads), canNotify: Boolean(app.config?.followUpEnabled && senderOf(mr)) }, detailHandlers);
 }
 const renderDetailPanel = () => preserveFocus($('detail'), drawDetail);
 
@@ -385,7 +385,7 @@ async function notifyOwner(id, redraw = true) {
   try {
     // A reply that went out but was not recorded is only recorded on retry, not sent again.
     if (!app.slackSent.has(sentKey)) {
-      const owner = await slack.findOwner({ poster: mr.slack?.poster, author: mr.author, authorName: mr.authorName });
+      const owner = senderOf(mr);
       if (!owner) { s.notice = notifyNotice('owner_not_found'); return; }
       await slack.sendReply(thread, renderFollowUp(app.config?.followUpTemplate || DEFAULT_FOLLOW_UP, `<@${owner}>`));
       app.slackSent.add(sentKey);

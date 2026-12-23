@@ -1,5 +1,5 @@
 import { extractMrUrls } from '../core/mr-url.js';
-import { SLACK_CHANNEL as CHANNEL_ID, SLACK_TS, SLACK_USER, slackThread } from '../core/follow-up.js';
+import { SLACK_CHANNEL as CHANNEL_ID, SLACK_TS, slackThread } from '../core/follow-up.js';
 
 const MAX_PAGES = 5;
 
@@ -159,23 +159,11 @@ export function slackClient(call) {
     return { state: 'ok', urls, sources, rangeApplied, messageCount: messages.length, truncated, undated: messages.filter(undated).length };
   };
 
-  // The Slack user to mention: whoever shared the link when that is the author, otherwise a single search match. Null when unsure.
-  const findOwner = async ({ poster, author, authorName }) => {
-    const same = (a, b) => Boolean(a) && Boolean(b) && a.trim().toLowerCase() === b.trim().toLowerCase();
-    if (SLACK_USER.test(poster?.id ?? '') && (same(poster.name, authorName) || same(poster.name, author) || same(poster.email?.split('@')[0], author))) return poster.id;
-    const query = authorName || author;
-    if (!query) return null;
-    // The shape of this reply is unverified, so it is only trusted when it names the author and exactly one user id.
-    const text = asText(await call('Slack', 'slack_search_users', { query }));
-    const ids = new Set((text.match(/\b[UW][A-Z0-9]{8,}\b/g) ?? []).filter((id) => /\d/.test(id)));
-    return ids.size === 1 && text.toLowerCase().includes(query.toLowerCase()) ? [...ids][0] : null;
-  };
-
   const sendReply = (thread, message) => {
     const t = slackThread(thread);
     if (!t) throw new Error('not a Slack thread');
     return call('Slack', 'slack_send_message', { channel_id: t.channelId, thread_ts: t.threadTs, message });
   };
 
-  return { listChannels, readMrUrls, findOwner, sendReply };
+  return { listChannels, readMrUrls, sendReply };
 }
