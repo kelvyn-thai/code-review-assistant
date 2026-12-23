@@ -209,6 +209,19 @@ test('object messages keep their thread, a reply keeps its parent thread, and te
   assert.equal(parseMessages({ messages: `${TRANSCRIPT}\n=== Message from X (U0XXXXXXXX1) at now ===\n> ${U2}` }).messages.length, 1);
 });
 
+test('a link repeated in a thread reply still belongs to the sender of the earliest message, in either listing order', () => {
+  const root = { ts: '1700000100.000100', user: 'U0ROOT00001', text: U1 };
+  const reply = { ts: '1700000200.000200', thread_ts: '1700000100.000100', user: 'U0REPLY0002', text: `again ${U1}` };
+  // A reply in an older thread is still later than this top-level post.
+  const top = { ts: '1700000150.000100', user: 'U0TOP000003', text: U2 };
+  const late = { ts: '1700000300.000100', thread_ts: '1700000050.000100', user: 'U0LATE00004', text: U2 };
+  for (const list of [[root, reply, top, late], [late, top, reply, root]]) {
+    const { sources } = mrUrlsFromMessages(parseMessages({ messages: list }).messages, {});
+    assert.deepEqual([sources.get(U1).poster.id, sources.get(U1).threadTs], ['U0ROOT00001', '1700000100.000100']);
+    assert.deepEqual([sources.get(U2).poster.id, sources.get(U2).threadTs], ['U0TOP000003', '1700000150.000100']);
+  }
+});
+
 test('the reply goes to the thread with the known arguments, and a non-Slack thread is never sent', async () => {
   const calls = [];
   const client = slackClient(async (...args) => { calls.push(args); return { ok: true }; });

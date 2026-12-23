@@ -144,7 +144,7 @@ function wireNav() {
 
 function drawDetail() {
   const mr = selectedMr();
-  app.refs = renderDetail($('detail'), { mr, session: mr ? sessionOf(mr.id) : null, profiles: PROFILE_OPTIONS, profile: app.profile, ui: app.ui, extraSkills: app.config?.extraSkills ?? [], account: app.account, configDir: app.configDir, canSave: Boolean(downloads), canNotify: Boolean(app.config?.followUpEnabled && senderOf(mr)) }, detailHandlers);
+  app.refs = renderDetail($('detail'), { mr, session: mr ? sessionOf(mr.id) : null, profiles: PROFILE_OPTIONS, profile: app.profile, ui: app.ui, extraSkills: app.config?.extraSkills ?? [], account: app.account, configDir: app.configDir, canSave: Boolean(downloads), canNotify: Boolean(app.config?.followUpEnabled && threadOf(mr) && mr && (senderOf(mr) || sessionOf(mr.id).notice?.status !== 'owner_not_found')) }, detailHandlers);
 }
 const renderDetailPanel = () => preserveFocus($('detail'), drawDetail);
 

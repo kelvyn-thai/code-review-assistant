@@ -4,6 +4,7 @@
 
 - Fix: the Slack follow-up is no longer skipped when the person who shared the link has a different name in Slack than the merge request author has in GitLab. The reply mentions the sender of the Slack message, by Slack user ID.
 - The page no longer searches Slack users by the GitLab author's name.
+- A link repeated in a reply inside a thread no longer changes who is mentioned: the earliest message decides.
 - The follow-up is skipped, with the reason shown, when the sender of the Slack message is not known. Find the merge request from its Slack channel again to send it.
 
 ## [1.9.0]

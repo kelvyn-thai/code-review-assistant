@@ -48,7 +48,7 @@ Mark each as PASS, FAIL or NOT RUN. Record the Claude app version and the date.
 | 28 | Run a review and watch it | Stage, current skill and a counting clock; no approval dialog while it polls |
 | 29 | Press Cancel review mid-run, allow it, then `ps axo pid,command \| grep "[c]laude -p"` | "Cancelled. Nothing was posted."; no model process and no `cra-job-*` folder left |
 | 30 | Review an MR that two skills flag for one problem | One comment, short; merged detail shown only in the app; GitLab gets the comment alone |
-| 31 | Find an MR from Slack, post all selected comments, confirm | Confirm dialog shows the Slack reply; afterwards one reply in that Slack thread mentions the MR author; no general comment on the GitLab MR; row reads Reviewed |
+| 31 | Find an MR from Slack, post all selected comments, confirm | Confirm dialog shows the Slack reply; afterwards one reply in that Slack thread mentions whoever shared the link in Slack, also when the GitLab author has another name; no general comment on the GitLab MR; row reads Reviewed |
 | 32 | Reload the page and Find MRs again | The reviewed MR is hidden under Pending review and listed under Show: Reviewed with "Slack follow-up: sent"; no second Slack reply |
 | 33 | Push a commit to that MR, Find MRs again | Row reads Updated and is back under Pending review |
 | 34 | Decline the Slack send when Claude asks, then press Send Slack follow-up and allow it | First: "Slack follow-up not sent", GitLab comments not repeated. Second: one reply in the thread |

@@ -106,11 +106,18 @@ export function parseMessages(payload) {
 export function mrUrlsFromMessages(messages, { oldest, latest } = {}) {
   const bounded = oldest != null || latest != null;
   const inRange = messages.filter((m) => (m.serverFiltered === true ? true : m.ts == null ? !bounded : (oldest == null || m.ts >= oldest) && (latest == null || m.ts <= latest)));
-  // A link shared more than once belongs to the thread of its earliest message.
+  // A link shared more than once belongs to its earliest message: that message's thread and that message's sender.
+  // The message's own time decides, because a reply carries its parent's thread timestamp.
   const sources = new Map();
+  const firstAt = new Map();
   for (const m of inRange) {
     if (!SLACK_TS.test(m.threadTs ?? '')) continue;
-    for (const url of extractMrUrls(m.text)) if (!sources.has(url) || Number(m.threadTs) < Number(sources.get(url).threadTs)) sources.set(url, { threadTs: m.threadTs, poster: m.poster });
+    const at = m.ts ?? Number(m.threadTs);
+    for (const url of extractMrUrls(m.text)) {
+      if (sources.has(url) && at >= firstAt.get(url)) continue;
+      firstAt.set(url, at);
+      sources.set(url, { threadTs: m.threadTs, poster: m.poster });
+    }
   }
   return { urls: extractMrUrls(inRange.map((m) => m.text).join('\n')), sources, rangeApplied: messages.every((m) => !undated(m)) };
 }
