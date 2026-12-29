@@ -1,6 +1,6 @@
 # Code Review Assistant
 
-Find GitLab merge requests that were shared in a Slack channel, review them with your own installed `review-codes-*` skills, tidy the comments, and post the ones you choose to GitLab. Nothing is posted, approved or merged without your explicit confirmation.
+A Claude Artifact app for AI-assisted GitLab code review. Find merge requests that were shared in a Slack channel, review them with your own installed `review-codes-*` skills, tidy the comments, and post the ones you choose to GitLab. Nothing is posted, approved or merged without your explicit confirmation.
 
 ![Review draft](docs/screenshots/01-desktop-draft.png)
 
